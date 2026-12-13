@@ -16,7 +16,7 @@ import java.util.List;
  * Notifications build one big embed with the fields of this class from {@link NotificationBody}
  */
 @Value
-@Builder
+@Builder(toBuilder = true)
 public class Embed {
     // The max size of the image before we rescale it to fit Discords file upload limits https://discord.com/developers/docs/reference#uploading-files
     public static final int MAX_IMAGE_SIZE = 8_000_000; // 8MB

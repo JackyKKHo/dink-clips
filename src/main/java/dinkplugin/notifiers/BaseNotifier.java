@@ -56,6 +56,17 @@ public abstract class BaseNotifier {
     }
 
     protected final void createMessage(String overrideUrl, boolean sendImage, NotificationBody<?> body) {
+        this.createMessage(overrideUrl, sendImage, false, body);
+    }
+
+    /**
+     * @param sendClip replace the screenshot with a 5 second GIF (only when {@code sendImage} is true)
+     */
+    protected final void createMessage(boolean sendImage, boolean sendClip, NotificationBody<?> body) {
+        this.createMessage(getWebhookUrl(), sendImage, sendClip, body);
+    }
+
+    protected final void createMessage(String overrideUrl, boolean sendImage, boolean sendClip, NotificationBody<?> body) {
         // determine target url
         String override;
         if (StringUtils.isNotBlank(config.leaguesWebhook()) && config.seasonalPolicy() == SeasonalPolicy.FORWARD_TO_LEAGUES && WorldUtils.isSeasonal(client)) {
@@ -66,7 +77,11 @@ public abstract class BaseNotifier {
         String url = StringUtils.isNotBlank(override) ? override : config.primaryWebhook();
 
         // post notification to target url
-        messageHandler.createMessage(url, sendImage, body);
+        if (sendImage && sendClip) {
+            messageHandler.createMessage(url, true, true, body);
+        } else {
+            messageHandler.createMessage(url, sendImage, body);
+        }
 
         // notify other hub plugins
         var playerName = body.getPlayerName() != null ? body.getPlayerName() : Utils.getPlayerName(client);

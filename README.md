@@ -1,3 +1,11 @@
+# Dink (clips fork)
+
+> **This is a private fork of [pajlads/DinkPlugin](https://github.com/pajlads/DinkPlugin) (BSD-2-Clause).**
+> It adds one thing: **5-second animated GIF clips** (4 s before + 1 s after) instead of screenshots for
+> **Loot, Pet, Collection Log and Death** notifications. They are pure Java, fit under Discord's upload limit, and fall back to a screenshot.
+> See [docs/CLIPS.md](docs/CLIPS.md) for the design, [PRIVACY.md](PRIVACY.md) for what clips record, and
+> [docs/TESTING.md](docs/TESTING.md) for how to try it. Everything below is upstream Dink's README.
+
 # Dink
 
 Dink sends webhook messages upon noteworthy in-game events.

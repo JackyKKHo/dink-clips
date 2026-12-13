@@ -257,7 +257,7 @@ public class CollectionNotifier extends BaseNotifier {
             rarity.isPresent() ? rarity.getAsDouble() : null
         );
 
-        createMessage(config.collectionSendImage(), NotificationBody.builder()
+        createMessage(config.collectionSendImage(), config.collectionSendClip(), NotificationBody.builder()
             .text(notifyMessage)
             .thumbnailUrl(itemId != null ? ItemUtils.getItemImageUrl(itemId) : null)
             .extra(extra)

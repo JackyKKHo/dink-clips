@@ -1,0 +1,100 @@
+package dinkplugin.clip;
+
+import dinkplugin.DinkPluginConfig;
+import net.runelite.api.Client;
+import net.runelite.client.ui.DrawManager;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
+
+class FrameRecorderTest {
+
+    private final DinkPluginConfig config = Mockito.mock(DinkPluginConfig.class);
+    private final DrawManager drawManager = Mockito.mock(DrawManager.class);
+    private FrameRecorder recorder;
+
+    @BeforeEach
+    void setUp() {
+        recorder = new FrameRecorder(Mockito.mock(Client.class), drawManager, config);
+        recorder.start();
+    }
+
+    @AfterEach
+    void tearDown() {
+        recorder.stop();
+    }
+
+    @Test
+    void bufferIsBoundedByTimeAndCount() {
+        for (int i = 0; i < 1000; i++) recorder.add(new ClipFrame(1, 1, new short[1], i * 10L));
+        // 6 seconds kept at 10ms spacing would be 600 frames; the hard cap is 20 fps * 6s
+        assertEquals(120, recorder.size());
+        for (int i = 0; i < 10; i++) recorder.add(new ClipFrame(1, 1, new short[1], 100_000L + i * 1000L));
+        // the old frames are now far outside the 6s window
+        assertEquals(7, recorder.size());
+    }
+
+    @Test
+    void windowSelectsFourSecondsBeforeAndOneAfter() {
+        for (int t = 0; t <= 6000; t += 100) recorder.add(new ClipFrame(1, 1, new short[1], t));
+        long trigger = 5000;
+        List<ClipFrame> clip = recorder.window(trigger - FrameRecorder.BEFORE_MS, trigger + FrameRecorder.AFTER_MS);
+        assertEquals(1000, clip.get(0).getTimestamp());
+        assertEquals(6000, clip.get(clip.size() - 1).getTimestamp());
+        assertEquals(51, clip.size());
+    }
+
+    @Test
+    void stopDropsTheBufferAndIgnoresLateFrames() {
+        recorder.add(new ClipFrame(1, 1, new short[1], 0));
+        recorder.stop();
+        assertEquals(0, recorder.size());
+        recorder.add(new ClipFrame(1, 1, new short[1], 1));
+        assertEquals(0, recorder.size());
+        Mockito.verify(drawManager).unregisterEveryFrameListener(Mockito.any());
+    }
+
+    @Test
+    void captureReturnsNullWithoutFrames() throws Exception {
+        assertNull(recorder.captureGif(8_000_000).get());
+    }
+
+    @Test
+    void wantedNeedsNotifierImageAndClip() {
+        assertFalse(recorder.wanted());
+        when(config.notifyLoot()).thenReturn(true);
+        when(config.lootSendImage()).thenReturn(true);
+        assertFalse(recorder.wanted());
+        when(config.lootSendClip()).thenReturn(true);
+        assertTrue(recorder.wanted());
+    }
+
+    @Test
+    void toFrameDownscalesAndMasksStretchedChat() {
+        // 1000x600 stretched frame of a 500x300 game; chat widget at game (0,200) 250x100
+        BufferedImage img = new BufferedImage(1000, 600, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, 1000, 600);
+        g.dispose();
+
+        ClipFrame f = FrameRecorder.toFrame(img, List.of(new Rectangle(0, 200, 250, 100)), new Dimension(500, 300), 500, 0);
+        assertEquals(500, f.getWidth());
+        assertEquals(300, f.getHeight());
+        // chat area in frame coords: (0,200)-(250,300) -> black
+        assertEquals(0, ClipFrame.rgb888(f.getPixels()[250 * 500 + 100]));
+        // outside the chat -> white
+        assertEquals(0xFFFFFF, ClipFrame.rgb888(f.getPixels()[100 * 500 + 400]));
+    }
+}

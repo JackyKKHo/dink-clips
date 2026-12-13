@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Feature (fork): 5-second animated GIF clips instead of screenshots for loot, pet, collection log and death notifications. New "Video Clips" section; per-notifier "Send 5s Clip".
 - Bugfix: Evaluate new text tags in game messages. (#1056)
 
 ## 1.15.4

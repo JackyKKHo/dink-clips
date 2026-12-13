@@ -39,6 +39,15 @@ public interface DinkPluginConfig extends Config {
     String webhookSection = "Webhook Overrides";
 
     @ConfigSection(
+        name = "Video Clips",
+        description = "Send a 5 second animated GIF (4s before + 1s after) instead of a screenshot.<br/>" +
+            "Turn it on per notifier with its 'Send 5s Clip' option.",
+        position = -15,
+        closedByDefault = true
+    )
+    String clipSection = "Video Clips";
+
+    @ConfigSection(
         name = "Collection Log",
         description = "Settings for notifying about collection log",
         position = 0,
@@ -847,6 +856,19 @@ public interface DinkPluginConfig extends Config {
     }
 
     @ConfigItem(
+        keyName = "collectionSendClip",
+        name = "Send 5s Clip",
+        description = "Replace the screenshot with a 5 second animated GIF of the new collection log slot<br/>" +
+            "(4 seconds before the notification and 1 second after).<br/>" +
+            "Requires 'Send Image'. Falls back to a screenshot if the clip cannot be made.",
+        position = 2,
+        section = collectionSection
+    )
+    default boolean collectionSendClip() {
+        return true;
+    }
+
+    @ConfigItem(
         keyName = "collectionDenylist",
         name = "Item Denylist",
         description = "Never fire notifications for these items.<br/>" +
@@ -893,6 +915,19 @@ public interface DinkPluginConfig extends Config {
         section = petSection
     )
     default boolean petSendImage() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "petSendClip",
+        name = "Send 5s Clip",
+        description = "Replace the screenshot with a 5 second animated GIF of the pet drop<br/>" +
+            "(4 seconds before the notification and 1 second after).<br/>" +
+            "Requires 'Send Image'. Falls back to a screenshot if the clip cannot be made.",
+        position = 11,
+        section = petSection
+    )
+    default boolean petSendClip() {
         return true;
     }
 
@@ -1067,6 +1102,19 @@ public interface DinkPluginConfig extends Config {
         section = lootSection
     )
     default boolean lootSendImage() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "lootSendClip",
+        name = "Send 5s Clip",
+        description = "Replace the screenshot with a 5 second animated GIF of the kill and drop<br/>" +
+            "(4 seconds before the notification and 1 second after).<br/>" +
+            "Requires 'Send Image'. Falls back to a screenshot if the clip cannot be made.",
+        position = 31,
+        section = lootSection
+    )
+    default boolean lootSendClip() {
         return true;
     }
 
@@ -1250,6 +1298,19 @@ public interface DinkPluginConfig extends Config {
         section = deathSection
     )
     default boolean deathSendImage() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "deathSendClip",
+        name = "Send 5s Clip",
+        description = "Replace the screenshot with a 5 second animated GIF of your death<br/>" +
+            "(4 seconds before the notification and 1 second after).<br/>" +
+            "Requires 'Send Image'. Falls back to a screenshot if the clip cannot be made.",
+        position = 41,
+        section = deathSection
+    )
+    default boolean deathSendClip() {
         return true;
     }
 
@@ -2359,4 +2420,29 @@ public interface DinkPluginConfig extends Config {
         return LeagueTaskDifficulty.EASY;
     }
 
+    @ConfigItem(
+        keyName = "clipFps",
+        name = "Clip Frame Rate",
+        description = "Frames per second recorded for clips (5-20). Higher is smoother but bigger and uses more CPU.",
+        position = 1,
+        section = clipSection
+    )
+    @Range(min = 5, max = 20)
+    default int clipFps() {
+        return 10;
+    }
+
+    @ConfigItem(
+        keyName = "clipMaxWidth",
+        name = "Clip Max Width",
+        description = "Frames are downscaled to at most this many pixels wide (160-1280).<br/>" +
+            "Clips are shrunk further automatically if they would exceed Discord's upload limit.",
+        position = 2,
+        section = clipSection
+    )
+    @Range(min = 160, max = 1280)
+    @Units(Units.PIXELS)
+    default int clipMaxWidth() {
+        return 560;
+    }
 }

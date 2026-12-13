@@ -245,7 +245,7 @@ public class PetNotifier extends BaseNotifier {
 
         PetNotificationData extra = new PetNotificationData(StringUtils.defaultIfEmpty(petName, null), milestone, duplicate, previouslyOwned, rarity, actions, luck);
 
-        createMessage(config.petSendImage(), NotificationBody.builder()
+        createMessage(config.petSendImage(), config.petSendClip(), NotificationBody.builder()
             .extra(extra)
             .text(notifyMessage)
             .thumbnailUrl(thumbnail)
