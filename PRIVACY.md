@@ -11,7 +11,7 @@ enter**, and no data goes to the authors of Dink or of this fork.
 
 ## What clips never do
 
-- **Nothing is written to disk.** The buffer lives only in memory and is dropped when you log out, when you disable clips or the plugin, and whenever the bank PIN keypad is open. That way no frame of a PIN entry, or of what led up to it, is ever kept.
+- **Nothing is kept on disk.** With *Clip Format* = MP4, the finished clip is written to a temporary file for under a second, so the local ffmpeg can produce it, and is deleted as soon as it has been read. Recorded frames never touch the disk. The buffer lives only in memory and is dropped when you log out, when you disable clips or the plugin, and whenever the bank PIN keypad is open. That way no frame of a PIN entry, or of what led up to it, is ever kept.
 - No frames are recorded on the login screen.
 - Nothing is uploaded unless a notification you enabled fires.
 
@@ -28,6 +28,10 @@ messages are **blacked out in every recorded frame**:
 | Hide All | chat box and split private messages blacked out |
 
 Anything else on screen, such as overlays, your inventory, or other players' names, is shown, just as in a Dink screenshot. If that is a concern, turn the clip option off for that notifier.
+
+## ffmpeg
+
+MP4 clips are encoded by **ffmpeg running on your own PC**. Nothing is sent to ffmpeg's authors or anyone else.
 
 ## Third parties
 

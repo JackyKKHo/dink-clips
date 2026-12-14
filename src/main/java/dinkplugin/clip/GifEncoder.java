@@ -40,7 +40,7 @@ public final class GifEncoder {
         int w = ref.getWidth(), h = ref.getHeight();
         List<ClipFrame> usable = new ArrayList<>(frames.size());
         for (ClipFrame f : frames) {
-            if (f.getWidth() == w && f.getHeight() == h) usable.add(f);
+            if (f.getWidth() == w && f.getHeight() == h) usable.add(f.to15Bit()); // convert once, locally
         }
 
         int[] palette = buildPalette(usable);

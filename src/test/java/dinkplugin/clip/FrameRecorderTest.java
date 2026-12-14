@@ -104,7 +104,7 @@ class FrameRecorderTest {
         for (int fps = 5; fps <= FrameRecorder.MAX_FPS; fps++) {
             int w = FrameRecorder.effectiveMaxWidth(1280, fps, hd);
             int h = (int) Math.ceil(w * 1080.0 / 1920);
-            long windowBytes = 2L * w * h * (fps * 6 + 1);
+            long windowBytes = (long) FrameRecorder.BYTES_PER_PIXEL * w * h * (fps * 6 + 1);
             assertTrue(windowBytes <= FrameRecorder.MAX_BUFFER_BYTES, fps + " fps: " + w + "px");
         }
         assertEquals(699, FrameRecorder.effectiveMaxWidth(1280, 20, hd), 6);

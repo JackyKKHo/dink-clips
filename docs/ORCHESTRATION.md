@@ -41,3 +41,17 @@ The prompts follow the structure researched for the earlier KC Drop Log project:
 ## Round 3
 
 **Reviewer: SHIP.** It confirmed both round-2 fixes. One low finding: the width clamp used the game's aspect ratio rather than the stretched canvas's. Fixed: the clamp now uses `getStretchedDimensions()` when stretched mode is on.
+
+## Round 4: MP4 clips (user asked for "AVIF quality")
+
+No free pure-Java AV1 encoder exists, and Discord transcodes AVIF anyway. The user chose **MP4 (H.264) via a local ffmpeg**, with GIF as the fallback.
+
+**Reviewer: SHIP AFTER FIXES.** All five findings were fixed:
+
+| # | Finding | Fix |
+|---|---|---|
+| F1 | (high) The 30 s timeout did not cover the stdin write, so a stalled ffmpeg could wedge the encoder thread forever. | A watchdog kills ffmpeg after 30 s; the broken pipe then ends the write, and the clip falls back to GIF. |
+| F2 | The lazily cached 15-bit pixels added about 2 B/px to buffered frames that the budget did not count. | No cache on buffered frames: GIF encoding converts once into a local copy (`to15Bit`). |
+| F3 | (low) The constant-rate MP4 sped up the whole clip across a loading gap. | Frames are laid on a fixed grid at the median interval, so a gap holds the last image for its real length. |
+| F4 | (low) A missing ffmpeg was searched for again on every clip. | "Not found" is cached for 60 s. |
+| F5 | (low) `deleteOnExit` leaked an entry per encode, and the temp file could survive a timeout. | `deleteOnExit` is removed; after a kill, the encoder waits up to 2 s, then deletes. |

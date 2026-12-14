@@ -241,7 +241,7 @@ class FrameRecorderCaptureTest {
     void byteAccountingSurvivesEvictionAndClear() {
         long t = FrameRecorder.now();
         for (int i = 0; i < 300; i++) recorder.add(sized(16 + (i / 100), 9, t + i * 40L)); // two size changes
-        assertEquals(recorder.size() * 2L * recorder.window(Long.MIN_VALUE, Long.MAX_VALUE).get(0).getPixels().length, recorder.bufferBytes());
+        assertEquals(recorder.size() * recorder.window(Long.MIN_VALUE, Long.MAX_VALUE).get(0).bytes(), recorder.bufferBytes());
         recorder.stop();
         assertEquals(0, recorder.bufferBytes());
     }

@@ -2421,6 +2421,31 @@ public interface DinkPluginConfig extends Config {
     }
 
     @ConfigItem(
+        keyName = "clipFormat",
+        name = "Clip Format",
+        description = "MP4: full-colour H.264 video, much better quality and smaller files. Needs ffmpeg on this PC;<br/>" +
+            "falls back to GIF automatically if ffmpeg is missing or fails.<br/>" +
+            "GIF: 256 colours per clip, works everywhere without extra software.",
+        position = 0,
+        section = clipSection
+    )
+    default dinkplugin.clip.ClipFormat clipFormat() {
+        return dinkplugin.clip.ClipFormat.MP4;
+    }
+
+    @ConfigItem(
+        keyName = "ffmpegPath",
+        name = "ffmpeg Path",
+        description = "Optional full path to ffmpeg(.exe) or its folder. Leave blank to find it automatically<br/>" +
+            "(PATH, then a winget install).",
+        position = 3,
+        section = clipSection
+    )
+    default String ffmpegPath() {
+        return "";
+    }
+
+    @ConfigItem(
         keyName = "clipFps",
         name = "Clip Frame Rate",
         description = "Frames per second recorded for clips (5-30). Higher is smoother, but clips get bigger,<br/>" +
@@ -2437,7 +2462,7 @@ public interface DinkPluginConfig extends Config {
         keyName = "clipMaxWidth",
         name = "Clip Max Width",
         description = "Frames are downscaled to at most this many pixels wide (160-1280).<br/>" +
-            "Lowered automatically when needed so 6 seconds fit in a 64 MB memory budget<br/>" +
+            "Lowered automatically when needed so 6 seconds fit in a 96 MB memory budget<br/>" +
             "(for 16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps).<br/>" +
             "Clips are shrunk further automatically if they would exceed Discord's upload limit.",
         position = 2,

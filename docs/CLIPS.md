@@ -1,5 +1,9 @@
 # 5-second clips: design notes
 
+> **Format:** clips are **MP4 (H.264)** by default, encoded by a local ffmpeg, and **GIF** is the fallback. MP4 has full
+> colour, and on the benchmark it was about 9× smaller (0.46 MB vs 4.1 MB) and encoded in 0.08 s. The MP4 path runs an
+> external program, so this fork is **no longer Plugin Hub eligible** while MP4 is used. Set *Clip Format* = GIF for a pure-Java build.
+
 This fork adds one feature to [Dink](https://github.com/pajlads/DinkPlugin): for the **Loot**, **Pet**,
 **Collection Log** and **Death** notifiers, the screenshot can be replaced by a 5-second animated GIF
 covering **4 seconds before** the notification and **1 second after** it. Everything else in Dink is unchanged.
@@ -9,8 +13,10 @@ covering **4 seconds before** the notification and **1 second after** it. Everyt
 | Where | Key | Default | Meaning |
 |---|---|---|---|
 | Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | **off** (opt-in) | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
-| Video Clips | `clipFps` | 10 | Frames per second recorded (5–30). |
-| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 64 MB (16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps). |
+| Video Clips | `clipFormat` | MP4 | MP4 via ffmpeg (falls back to GIF when ffmpeg is missing or fails) or GIF. |
+| Video Clips | `ffmpegPath` | blank | Optional path to ffmpeg; blank = PATH, then a winget install. |
+| Video Clips | `clipFps` | 10 | Frames per second recorded (5–30), on a fixed-rate schedule. |
+| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 96 MB (frames are 24-bit, 3 B/px) (16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps). |
 
 ## Flow
 
@@ -21,7 +27,7 @@ DrawManager everyFrame ─► FrameRecorder.onEveryFrame
    bank PIN open → clear buffer, skip
    read chat/PM widget bounds (privacy masks)
    requestNextFrameListener ───────────────► toFrame(): downscale, black out masks,
-                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 180 frames, ≤ 64 MB)
+                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 180 frames, ≤ 96 MB)
    region load (LOADING) → pause, keep history; logout / login screen → clear
    frame size changes (resize, mode switch) → clear (one GIF = one size)
 
@@ -32,7 +38,15 @@ Notifier fires → BaseNotifier.createMessage(sendImage, sendClip, body)
   → no clip (too few frames, too big, error): POST the screenshot, embed image renamed to .png
 ```
 
-## Encoder (`GifEncoder`)
+## MP4 encoder (`Mp4Encoder`)
+
+- **Encoding:** raw 24-bit RGB frames are piped to `ffmpeg -f rawvideo -pix_fmt rgb24 … -c:v libx264 -preset veryfast -crf N -pix_fmt yuv420p -movflags +faststart`. The playback rate is the measured capture rate (the schedule is fixed-rate).
+- **Output file:** written to a temporary `dink-clip-*.mp4`, read back, and deleted at once (`deleteOnExit` as a backstop). MP4 needs a seekable output for `+faststart`, which lets Discord start playing straight away.
+- **Fitting the limit:** CRF 20, then 26, then 30 at 75 % size. If ffmpeg fails (missing, exit code, 30 s timeout), the GIF encoder is used instead.
+- **In Discord:** a video can't be an embed image, so the embed keeps its text and the MP4 appears as a playable attachment in the same message.
+- **Finding ffmpeg:** the configured path, else PATH, else `%LOCALAPPDATA%\Microsoft\WinGet\Links` / `Packages\Gyan.FFmpeg*`. That last check means a winget install is found without restarting Windows.
+
+## GIF encoder (`GifEncoder`)
 
 The encoder is pure Java with no native code, so the plugin stays eligible for the Plugin Hub (which forbids bundling ffmpeg).
 
@@ -47,10 +61,10 @@ The limit is `Embed.MAX_IMAGE_SIZE`, the same 8 MB Dink uses for screenshots. At
 
 Benchmark on a real 1.5 MP screenshot (`ClipBenchmarkTest`, opt-in with `DINK_CLIP_BENCH=<png>`), 50 frames at 560 px:
 
-| Scene | GIF size | Encode time |
+| Scene | GIF | MP4 |
 |---|---|---|
-| Camera panning the whole clip (worst case) | 4.1 MB | ~0.24 s |
-| Static camera, small animation | 0.08 MB | ~0.02 s |
+| Camera panning the whole clip (worst case) | 4.1 MB, ~0.24 s | 0.46 MB, ~0.08 s |
+| Static camera, small animation | 0.08 MB, ~0.02 s | 0.07 MB, ~0.06 s |
 
 ## Cost when idle
 
@@ -58,7 +72,7 @@ If no clip notifier is enabled, `onEveryFrame` returns after a clock comparison 
 
 While recording, capture is throttled to `clipFps`, and each capture is a full-frame readback on the client thread. With the GPU plugin that means a synchronous `glReadPixels` of the whole canvas, the same thing a Dink screenshot costs, but done `clipFps` times a second. On most PCs this doesn't show; on weak GPUs or at 4K, lower *Clip Frame Rate*. That cost is why clips are **off by default**.
 
-Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 180 frames and 64 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
+Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 180 frames and 96 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
 
 If the plugin stops while a clip is pending, the clip completes empty and the notification still goes out with its screenshot.
 

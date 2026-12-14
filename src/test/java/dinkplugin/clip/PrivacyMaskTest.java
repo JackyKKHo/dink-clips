@@ -38,7 +38,10 @@ class PrivacyMaskTest {
     }
 
     private static int rgb(ClipFrame f, int x, int y) {
-        return ClipFrame.rgb888(f.getPixels()[y * f.getWidth() + x]);
+        // read the 24-bit data directly, quantised as the 15-bit path would (no whole-frame conversion per pixel)
+        byte[] rgb = f.getRgb();
+        int i = (y * f.getWidth() + x) * 3;
+        return ClipFrame.rgb888(ClipFrame.rgb555((rgb[i] & 0xFF) << 16 | (rgb[i + 1] & 0xFF) << 8 | (rgb[i + 2] & 0xFF)));
     }
 
     /**

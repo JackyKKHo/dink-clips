@@ -14,6 +14,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.io.File;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Image;
@@ -53,7 +54,9 @@ public class FrameRecorder {
     /** a frame request older than this never got its callback (e.g. failed GPU readback): forget it */
     private static final long IN_FLIGHT_STALE_MS = 1_000;
     /** memory budget for buffered frames (15-bit pixels, 2 bytes each) */
-    static final long MAX_BUFFER_BYTES = 64L * 1024 * 1024;
+    static final long MAX_BUFFER_BYTES = 96L * 1024 * 1024;
+    /** recorded frames keep 24-bit colour */
+    static final int BYTES_PER_PIXEL = 3;
     /** highest supported capture rate (the game itself renders at 50 fps) */
     public static final int MAX_FPS = 30;
 
@@ -68,7 +71,7 @@ public class FrameRecorder {
     private final AtomicInteger queued = new AtomicInteger();
     /** bumped when outstanding requests are written off, so their late callbacks are ignored */
     private final AtomicInteger generation = new AtomicInteger();
-    private final java.util.Set<CompletableFuture<byte[]>> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<CompletableFuture<?>> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private long bufferBytes;
     private volatile long lastRequestAt;
     private final Runnable everyFrame = this::onEveryFrame;
@@ -106,7 +109,7 @@ public class FrameRecorder {
         encoder.shutdownNow();
         clear();
         // never leave a notification waiting forever: callers fall back to a screenshot on null
-        for (CompletableFuture<byte[]> f : pending) f.complete(null);
+        for (CompletableFuture<?> f : pending) f.complete(null);
         pending.clear();
     }
 
@@ -197,7 +200,7 @@ public class FrameRecorder {
         int width = Math.max(160, configured);
         // +2: the window is inclusive at both ends, and height rounds up
         long frames = (long) fps * ((BEFORE_MS + AFTER_MS + 1_000) / 1000) + 2;
-        long pixelBudget = MAX_BUFFER_BYTES / (2 * frames);
+        long pixelBudget = MAX_BUFFER_BYTES / (BYTES_PER_PIXEL * frames);
         double aspect = game != null && game.width > 0 && game.height > 0 ? (double) game.height / game.width : 9.0 / 16;
         int budgetWidth = (int) Math.sqrt(pixelBudget / aspect);
         return Math.max(160, Math.min(width, budgetWidth));
@@ -209,7 +212,55 @@ public class FrameRecorder {
      * @return GIF bytes that fit in {@code maxBytes}, or {@code null} (never exceptional) when no clip could be made
      */
     public CompletableFuture<byte[]> captureGif(int maxBytes) {
-        CompletableFuture<byte[]> result = new CompletableFuture<>();
+        return capture(frames -> ClipFitter.fit(frames, maxBytes));
+    }
+
+    /**
+     * Like {@link #captureGif} but in the configured {@link ClipFormat}: MP4 through a local ffmpeg when
+     * available (falls back to GIF if ffmpeg is missing or fails), else GIF.
+     *
+     * @return the clip, or {@code null} (never exceptional) when no clip could be made
+     */
+    public CompletableFuture<Clip> captureClip(int maxBytes) {
+        ClipFormat format = config.clipFormat();
+        String ffmpegPath = config.ffmpegPath();
+        return capture(frames -> {
+            if (format == ClipFormat.MP4) {
+                File ffmpeg = ffmpeg(ffmpegPath);
+                if (ffmpeg == null) {
+                    log.debug("ffmpeg not found; sending a GIF clip");
+                } else {
+                    byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, maxBytes);
+                    if (mp4 != null) return Clip.mp4(mp4);
+                }
+            }
+            byte[] gif = ClipFitter.fit(frames, maxBytes);
+            return gif != null ? Clip.gif(gif) : null;
+        });
+    }
+
+    private volatile String cachedFfmpegKey;
+    private volatile File cachedFfmpeg;
+    private volatile long cachedFfmpegAt;
+
+    /** ffmpeg location, cached per configured path; a "not found" is re-checked at most once a minute */
+    @Nullable
+    private File ffmpeg(String configured) {
+        String key = configured == null ? "" : configured;
+        File f = cachedFfmpeg;
+        if (key.equals(cachedFfmpegKey)) {
+            if (f != null && f.isFile()) return f;
+            if (f == null && now() - cachedFfmpegAt < 60_000) return null;
+        }
+        f = Mp4Encoder.locate(configured);
+        cachedFfmpegKey = key;
+        cachedFfmpeg = f;
+        cachedFfmpegAt = now();
+        return f;
+    }
+
+    private <T> CompletableFuture<T> capture(java.util.function.Function<List<ClipFrame>, T> encode) {
+        CompletableFuture<T> result = new CompletableFuture<>();
         ScheduledExecutorService w = worker;
         if (!running || w == null || w.isShutdown()) {
             result.complete(null);
@@ -229,7 +280,7 @@ public class FrameRecorder {
                 try {
                     encoder.execute(() -> {
                         try {
-                            result.complete(ClipFitter.fit(frames, maxBytes));
+                            result.complete(encode.apply(frames));
                         } catch (Throwable e) {
                             log.warn("Failed to encode clip", e);
                             result.complete(null);
@@ -262,7 +313,7 @@ public class FrameRecorder {
     }
 
     private static long bytes(ClipFrame f) {
-        return 2L * f.getPixels().length;
+        return f.bytes();
     }
 
     @VisibleForTesting
@@ -362,10 +413,14 @@ public class FrameRecorder {
             g.dispose();
         }
 
-        int[] rgb = dst.getRGB(0, 0, w, h, null, 0, w);
-        short[] px = new short[rgb.length];
-        for (int i = 0; i < rgb.length; i++) px[i] = ClipFrame.rgb555(rgb[i]);
-        return new ClipFrame(w, h, px, timestamp);
+        int[] argb = dst.getRGB(0, 0, w, h, null, 0, w);
+        byte[] rgb = new byte[argb.length * 3];
+        for (int i = 0, j = 0; i < argb.length; i++, j += 3) {
+            rgb[j] = (byte) (argb[i] >> 16);
+            rgb[j + 1] = (byte) (argb[i] >> 8);
+            rgb[j + 2] = (byte) argb[i];
+        }
+        return ClipFrame.ofRgb(w, h, rgb, timestamp);
     }
 
     static long now() {

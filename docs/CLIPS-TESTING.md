@@ -22,7 +22,8 @@ The benchmark prints the GIF size and encode time, and writes `build/clip-bench/
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | Loot section: *Send Image* on, *Send 5s Clip* on, *Min Loot value* 1. Kill anything. | A GIF in Discord: the kill, then the drop appearing, about 5 s long, looping. |
+| 1 | Loot section: *Send Image* on, *Send 5s Clip* on, *Min Loot value* 1. Kill anything. | An MP4 that plays in Discord (embed text above it): the kill, then the drop appearing, about 5 s long. |
+| 1b | *Clip Format* = GIF, or set *ffmpeg Path* to a wrong path | A looping GIF instead (the fallback). |
 | 2 | Same, *Send 5s Clip* off | A normal screenshot, exactly as upstream Dink. |
 | 3 | Die somewhere safe (Death notifier on) | A GIF of the last 4 s before death. |
 | 4 | *Hide Chat in Images* = Hide All, then trigger loot | Chat box black in every frame, with no flicker in game. |

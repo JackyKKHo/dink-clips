@@ -212,13 +212,13 @@ class DiscordMessageHandlerClipTest {
     @Test
     void clipIsSentAsMultipartGifWithMatchingEmbedName() throws Exception {
         byte[] gif = sampleGif();
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(gif));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.gif(gif)));
 
         handler(recorder).createMessage(URL, true, true, body());
 
         Request r = next();
         assertNoMoreRequests();
-        verify(recorder).captureGif(Embed.MAX_IMAGE_SIZE);
+        verify(recorder).captureClip(Embed.MAX_IMAGE_SIZE);
         assertTrue(r.body() instanceof MultipartBody, "expected multipart, got " + r.body().contentType());
         MultipartBody mp = (MultipartBody) r.body();
         assertEquals(MultipartBody.FORM, mp.type());
@@ -236,9 +236,26 @@ class DiscordMessageHandlerClipTest {
     }
 
     @Test
+    void mp4ClipIsSentAsVideoAttachmentWithoutEmbedImage() throws Exception {
+        byte[] mp4 = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.mp4(mp4)));
+
+        handler(recorder).createMessage(URL, true, true, body());
+
+        MultipartBody mp = (MultipartBody) next().body();
+        assertNoMoreRequests();
+        MultipartBody.Part file = part(mp, "file");
+        assertEquals(MediaType.parse("video/mp4"), file.body().contentType());
+        assertEquals("lootImage.mp4", fileName(file));
+        assertArrayEquals(mp4, bytes(file.body()));
+        // Discord can't show a video as an embed image; it plays the attachment instead
+        assertNull(payload(mp).getAsJsonArray("embeds").get(0).getAsJsonObject().get("image"));
+    }
+
+    @Test
     void clipNameFollowsFilenameTemplate() throws Exception {
         when(config.screenshotFilenameTemplate()).thenReturn("%USERNAME%-%TYPE%");
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(sampleGif()));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.gif(sampleGif())));
 
         handler(recorder).createMessage(URL, true, true, body());
 
@@ -259,7 +276,7 @@ class DiscordMessageHandlerClipTest {
     @Test
     void clipNameWithClanTemplateMatchesEmbed() throws Exception {
         clanTemplate();
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(sampleGif()));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.gif(sampleGif())));
 
         assertDoesNotThrow(() -> handler(recorder).createMessage(URL, true, true, body()));
 
@@ -272,18 +289,18 @@ class DiscordMessageHandlerClipTest {
         // upstream NPEs on %CLAN% (embed computed before the clan name is set); the fork fixes it, also for screenshots
         clanTemplate();
         assertThrows(RuntimeException.class, () -> upstream().createMessage(URL, true, body()));
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
         assertDoesNotThrow(() -> handler(recorder).createMessage(URL, true, false, body()));
     }
 
     @Test
     void clipFromAnotherThreadStillSends() throws Exception {
-        CompletableFuture<byte[]> later = new CompletableFuture<>();
-        when(recorder.captureGif(anyInt())).thenReturn(later);
+        CompletableFuture<dinkplugin.clip.Clip> later = new CompletableFuture<>();
+        when(recorder.captureClip(anyInt())).thenReturn(later);
         handler(recorder).createMessage(URL, true, true, body());
         assertNull(captured.poll(100, TimeUnit.MILLISECONDS), "must wait for the clip");
         byte[] gif = sampleGif();
-        Thread t = new Thread(() -> later.complete(gif), "fake-encoder");
+        Thread t = new Thread(() -> later.complete(dinkplugin.clip.Clip.gif(gif)), "fake-encoder");
         t.start();
         MultipartBody mp = (MultipartBody) next().body();
         assertEquals(GIF, part(mp, "file").body().contentType());
@@ -294,7 +311,7 @@ class DiscordMessageHandlerClipTest {
 
     @Test
     void nullClipFallsBackToPngWithRenamedEmbed() throws Exception {
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
 
         handler(recorder).createMessage(URL, true, true, body());
 
@@ -316,7 +333,7 @@ class DiscordMessageHandlerClipTest {
     @Test
     void fallbackIsByteIdenticalToUpstreamScreenshot() throws Exception {
         when(config.screenshotFilenameTemplate()).thenReturn("%USERNAME%-%TYPE%");
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(null));
 
         handler(recorder).createMessage(URL, true, true, body());
         String ours = normalised(next());
@@ -328,8 +345,8 @@ class DiscordMessageHandlerClipTest {
 
     @Test
     void fallbackScreenshotIsTakenAtNotificationTimeNotAfterTheClip() throws Exception {
-        CompletableFuture<byte[]> later = new CompletableFuture<>();
-        when(recorder.captureGif(anyInt())).thenReturn(later);
+        CompletableFuture<dinkplugin.clip.Clip> later = new CompletableFuture<>();
+        when(recorder.captureClip(anyInt())).thenReturn(later);
         handler(recorder).createMessage(URL, true, true, body());
         // the frame must already have been requested, before the clip resolves
         verify(drawManager).requestNextFrameListener(any());
@@ -346,7 +363,7 @@ class DiscordMessageHandlerClipTest {
         upstream().createMessage(URL, true, body());
         String theirs = normalised(next());
         assertEquals(theirs, ours);
-        verify(recorder, never()).captureGif(anyInt());
+        verify(recorder, never()).captureClip(anyInt());
     }
 
     @Test
@@ -355,7 +372,7 @@ class DiscordMessageHandlerClipTest {
         String ours = normalised(next());
         upstream().createMessage(URL, true, body());
         assertEquals(normalised(next()), ours);
-        verify(recorder, never()).captureGif(anyInt());
+        verify(recorder, never()).captureClip(anyInt());
     }
 
     @Test
@@ -366,7 +383,7 @@ class DiscordMessageHandlerClipTest {
         Request theirs = next();
         assertFalse(ours.body() instanceof MultipartBody);
         assertEquals(normalised(theirs), normalised(ours));
-        verify(recorder, never()).captureGif(anyInt());
+        verify(recorder, never()).captureClip(anyInt());
     }
 
     @Test
@@ -393,12 +410,12 @@ class DiscordMessageHandlerClipTest {
         String ours = normalised(next());
         upstream().createMessage(URL, true, withOverride);
         assertEquals(normalised(next()), ours);
-        verify(recorder, never()).captureGif(anyInt());
+        verify(recorder, never()).captureClip(anyInt());
     }
 
     @Test
     void noImageEndpointGetsJsonOnlyEvenForClips() throws Exception {
-        when(recorder.captureGif(anyInt())).thenReturn(CompletableFuture.completedFuture(sampleGif()));
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.gif(sampleGif())));
         handler(recorder).createMessage("https://api.fluxer.app/webhooks/1/x", true, true, body());
         Request r = next();
         assertFalse(r.body() instanceof MultipartBody);

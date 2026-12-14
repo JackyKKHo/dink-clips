@@ -61,6 +61,14 @@ class ClipBenchmarkTest {
             raw.length / 1e6, (t1 - t0) / 1_000_000,
             fit == null ? "null" : String.format("%.2f MB", fit.length / 1e6), (t2 - t1) / 1_000_000);
         Files.write(new File(outDir, name + ".gif").toPath(), raw);
+        File ffmpeg = Mp4Encoder.locate(null);
+        if (ffmpeg != null) {
+            long t3 = System.nanoTime();
+            byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, MAX);
+            System.out.printf("[bench] %s: mp4 %s in %d ms%n", name,
+                mp4 == null ? "null" : String.format("%.2f MB", mp4.length / 1e6), (System.nanoTime() - t3) / 1_000_000);
+            if (mp4 != null) Files.write(new File(outDir, name + ".mp4").toPath(), mp4);
+        }
         assertNotNull(fit);
         assertTrue(fit.length <= MAX);
     }

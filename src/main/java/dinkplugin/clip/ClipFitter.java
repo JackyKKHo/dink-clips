@@ -16,7 +16,10 @@ public final class ClipFitter {
 
     /** @return GIF bytes no larger than {@code maxBytes}, or {@code null} if even the smallest attempt is too big */
     @Nullable
-    public static byte[] fit(List<ClipFrame> frames, int maxBytes) {
+    public static byte[] fit(List<ClipFrame> recorded, int maxBytes) {
+        // one local 15-bit copy for all attempts (never cached on the buffered 24-bit frames)
+        List<ClipFrame> frames = new ArrayList<>(recorded.size());
+        for (ClipFrame f : recorded) frames.add(f.to15Bit());
         double[][] attempts = {{1.0, 1}, {0.75, 1}, {0.75, 2}, {0.5, 2}};
         for (double[] a : attempts) {
             List<ClipFrame> f = decimate(scale(frames, a[0]), (int) a[1]);
@@ -42,12 +45,13 @@ public final class ClipFitter {
         List<ClipFrame> out = new ArrayList<>(frames.size());
         for (ClipFrame f : frames) {
             int w = Math.max(1, (int) (f.getWidth() * factor)), h = Math.max(1, (int) (f.getHeight() * factor));
+            short[] src = f.getPixels();
             short[] px = new short[w * h];
             for (int y = 0; y < h; y++) {
                 int sy = Math.min(f.getHeight() - 1, (int) (y / factor));
                 for (int x = 0; x < w; x++) {
                     int sx = Math.min(f.getWidth() - 1, (int) (x / factor));
-                    px[y * w + x] = f.getPixels()[sy * f.getWidth() + sx];
+                    px[y * w + x] = src[sy * f.getWidth() + sx];
                 }
             }
             out.add(new ClipFrame(w, h, px, f.getTimestamp()));

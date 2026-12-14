@@ -172,9 +172,11 @@ public class DiscordMessageHandler {
             // grab the fallback screenshot now, at the moment of the notification
             CompletableFuture<Image> fallbackFrame = new CompletableFuture<>();
             Utils.captureScreenshot(client, clientThread, drawManager, imageCapture, executor, config, fallbackFrame::complete);
-            recorder.captureGif(Embed.MAX_IMAGE_SIZE).thenAccept(gif -> {
-                if (gif != null) {
-                    sendToMultiple(urlList, mBody, RequestBody.create(MediaType.parse("image/gif"), gif));
+            recorder.captureClip(Embed.MAX_IMAGE_SIZE).thenAccept(encoded -> {
+                if (encoded != null) {
+                    // a video can't be an embed image: Discord shows it as a playable attachment instead
+                    NotificationBody<?> clipBody = encoded.isVideo() ? withImageName(mBody, null) : mBody;
+                    sendToMultiple(urlList, clipBody, RequestBody.create(MediaType.parse(encoded.getMimeType()), encoded.getBytes()));
                     return;
                 }
                 log.debug("Clip unavailable for {}; sending a screenshot instead", mBody.getType());
@@ -390,7 +392,9 @@ public class DiscordMessageHandler {
         String payload = gson.toJson(mBody);
 
         if (image != null) {
-            String extension = MediaType.parse("image/gif").equals(image.contentType()) ? "gif" : "png";
+            MediaType type = image.contentType();
+            String extension = MediaType.parse("image/gif").equals(type) ? "gif"
+                : MediaType.parse("video/mp4").equals(type) ? "mp4" : "png";
             String screenshotFileName = computeScreenshotName(config.screenshotFilenameTemplate(), mBody, extension);
             return new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -493,12 +497,15 @@ public class DiscordMessageHandler {
         return body.getScreenshotOverride() == null;
     }
 
-    /** Points the main embed's image at {@code fileName} (used when a clip falls back to a png). */
-    private static NotificationBody<?> withImageName(NotificationBody<?> body, String fileName) {
+    /**
+     * Points the main embed's image at {@code fileName} (used when a clip falls back to a png),
+     * or removes it when {@code fileName} is null (video attachments can't be embed images).
+     */
+    private static NotificationBody<?> withImageName(NotificationBody<?> body, @Nullable String fileName) {
         List<Embed> embeds = body.getEmbeds();
         if (embeds == null || embeds.isEmpty() || embeds.get(0).getImage() == null) return body;
         List<Embed> copy = new ArrayList<>(embeds);
-        copy.set(0, copy.get(0).toBuilder().image(new Embed.UrlEmbed("attachment://" + fileName)).build());
+        copy.set(0, copy.get(0).toBuilder().image(fileName == null ? null : new Embed.UrlEmbed("attachment://" + fileName)).build());
         return body.withEmbeds(copy);
     }
 
