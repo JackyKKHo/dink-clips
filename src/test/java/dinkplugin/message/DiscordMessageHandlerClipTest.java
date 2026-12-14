@@ -75,9 +75,21 @@ class DiscordMessageHandlerClipTest {
     private final BlockingExecutor executor = new BlockingExecutor();
     private final BlockingClientThread clientThread = new BlockingClientThread();
     private final BlockingQueue<Request> captured = new LinkedBlockingQueue<>();
+    /** when true, requests with components v2 get Discord's 400 "Invalid Form Body" */
+    private volatile boolean rejectComponents;
     private final OkHttpClient http = new OkHttpClient.Builder()
         .addInterceptor(chain -> {
             captured.add(chain.request());
+            if (rejectComponents && chain.request().url().queryParameter("with_components") != null) {
+                return new Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .header("Content-Type", "application/json")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), "{\"code\": 50035, \"message\": \"Invalid Form Body\"}"))
+                    .build();
+            }
             return new Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_1_1)
@@ -250,6 +262,76 @@ class DiscordMessageHandlerClipTest {
         assertArrayEquals(mp4, bytes(file.body()));
         // Discord can't show a video as an embed image; it plays the attachment instead
         assertNull(payload(mp).getAsJsonArray("embeds").get(0).getAsJsonObject().get("image"));
+    }
+
+    /** discord.com host (the interceptor answers before any network access) */
+    private static final String DISCORD_URL = "https://discord.com/api/webhooks/1/token";
+    private static final byte[] MP4 = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+
+    @Test
+    void mp4GoesInsideTheEmbedAsComponentsV2OnDiscord() throws Exception {
+        when(config.clipInsideEmbed()).thenReturn(true);
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.mp4(MP4)));
+
+        handler(recorder).createMessage(DISCORD_URL, true, true, body());
+
+        Request r = next();
+        assertNoMoreRequests();
+        assertEquals("true", r.url().queryParameter("with_components"));
+        MultipartBody mp = (MultipartBody) r.body();
+        assertEquals("lootImage.mp4", fileName(part(mp, "file")));
+        JsonObject json = payload(mp);
+        assertEquals(ComponentsV2.IS_COMPONENTS_V2, json.get("flags").getAsInt());
+        assertNull(json.get("embeds"), "embeds are forbidden with IS_COMPONENTS_V2");
+        assertNull(json.get("content"));
+        assertEquals("LOOT", json.get("type").getAsString(), "Dink fields kept for custom consumers");
+        String components = json.get("components").toString();
+        assertTrue(components.contains("attachment://lootImage.mp4"), components);
+        assertTrue(components.contains("Clip Tester has looted: 1 x Ruby"), components);
+    }
+
+    @Test
+    void nonDiscordHostsKeepTheClassicPayload() throws Exception {
+        when(config.clipInsideEmbed()).thenReturn(true);
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.mp4(MP4)));
+
+        handler(recorder).createMessage(URL, true, true, body());
+
+        Request r = next();
+        assertNull(r.url().queryParameter("with_components"));
+        JsonObject json = payload((MultipartBody) r.body());
+        assertNull(json.get("components"));
+        assertNotNull(json.get("embeds"));
+    }
+
+    @Test
+    void rejectedComponentsFallBackToTheVideoAttachment() throws Exception {
+        rejectComponents = true;
+        when(config.clipInsideEmbed()).thenReturn(true);
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.mp4(MP4)));
+
+        handler(recorder).createMessage(DISCORD_URL, true, true, body());
+
+        Request first = next(), second = next();
+        assertNoMoreRequests();
+        assertEquals("true", first.url().queryParameter("with_components"));
+        assertNull(second.url().queryParameter("with_components"));
+        MultipartBody mp = (MultipartBody) second.body();
+        assertNull(payload(mp).get("components"));
+        assertNotNull(payload(mp).get("embeds"));
+        assertArrayEquals(MP4, bytes(part(mp, "file").body()), "the clip still arrives");
+    }
+
+    @Test
+    void gifClipsAndScreenshotsNeverUseComponents() throws Exception {
+        when(config.clipInsideEmbed()).thenReturn(true);
+        when(recorder.captureClip(anyInt())).thenReturn(CompletableFuture.completedFuture(dinkplugin.clip.Clip.gif(sampleGif())));
+
+        handler(recorder).createMessage(DISCORD_URL, true, true, body());
+
+        Request r = next();
+        assertNull(r.url().queryParameter("with_components"));
+        assertNotNull(payload((MultipartBody) r.body()).get("embeds"));
     }
 
     @Test

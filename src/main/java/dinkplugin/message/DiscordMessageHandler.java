@@ -174,9 +174,11 @@ public class DiscordMessageHandler {
             Utils.captureScreenshot(client, clientThread, drawManager, imageCapture, executor, config, fallbackFrame::complete);
             recorder.captureClip(Embed.MAX_IMAGE_SIZE).thenAccept(encoded -> {
                 if (encoded != null) {
-                    // a video can't be an embed image: Discord shows it as a playable attachment instead
+                    // a video can't be a classic embed image: on Discord it goes inside a components v2 container
+                    // (falling back to a separate playable attachment), elsewhere it's a plain attachment
                     NotificationBody<?> clipBody = encoded.isVideo() ? withImageName(mBody, null) : mBody;
-                    sendToMultiple(urlList, clipBody, RequestBody.create(MediaType.parse(encoded.getMimeType()), encoded.getBytes()));
+                    boolean videoInEmbed = encoded.isVideo() && config.clipInsideEmbed();
+                    sendToMultiple(urlList, clipBody, RequestBody.create(MediaType.parse(encoded.getMimeType()), encoded.getBytes()), videoInEmbed);
                     return;
                 }
                 log.debug("Clip unavailable for {}; sending a screenshot instead", mBody.getType());
@@ -206,13 +208,19 @@ public class DiscordMessageHandler {
     }
 
     private void sendToMultiple(Collection<HttpUrl> urls, NotificationBody<?> body, @Nullable RequestBody image) {
+        sendToMultiple(urls, body, image, false);
+    }
+
+    /** @param videoInEmbed send {@code image} (a video) inside a components v2 container, to Discord URLs */
+    private void sendToMultiple(Collection<HttpUrl> urls, NotificationBody<?> body, @Nullable RequestBody image, boolean videoInEmbed) {
         urls.forEach(url -> {
             RequestBody img = image == null || NO_IMAGE_ENDPOINTS.contains(url.host()) ? null : image;
-            executor.execute(() -> sendMessage(url, injectThreadName(url, body, false), img, 0));
+            boolean v2 = videoInEmbed && img != null && ComponentsV2.supports(url);
+            executor.execute(() -> sendMessage(url, injectThreadName(url, body, false), img, 0, v2));
         });
     }
 
-    private void sendMessage(HttpUrl url, NotificationBody<?> mBody, @Nullable RequestBody image, int attempt) {
+    private void sendMessage(HttpUrl url, NotificationBody<?> mBody, @Nullable RequestBody image, int attempt, boolean v2) {
         BiConsumer<NotificationBody<?>, Throwable> retry = (body, e) -> {
             String urlString = url.toString();
             String censoredUrl = Utils.truncate(urlString, urlString.length() / 2) +
@@ -229,7 +237,7 @@ public class DiscordMessageHandler {
                 long baseDelay = config.baseRetryDelay();
                 if (baseDelay > 0) {
                     long delay = baseDelay * (1L << Math.min(attempt, 16)); // exponential backoff
-                    executor.schedule(() -> sendMessage(url, body, image, attempt + 1), delay, TimeUnit.MILLISECONDS);
+                    executor.schedule(() -> sendMessage(url, body, image, attempt + 1, v2), delay, TimeUnit.MILLISECONDS);
                     log.debug("Scheduled webhook message for retry in {} milliseconds", delay);
                 } else {
                     log.debug("Skipping retry attempts for failed webhook since base delay is not positive");
@@ -242,8 +250,8 @@ public class DiscordMessageHandler {
         };
 
         Request request = new Request.Builder()
-            .url(url)
-            .post(createBody(mBody, image))
+            .url(v2 ? ComponentsV2.withComponents(url) : url)
+            .post(createBody(mBody, image, v2))
             .build();
 
         httpClient.newCall(request).enqueue(new Callback() {
@@ -281,6 +289,13 @@ public class DiscordMessageHandler {
                             retry.accept(mBody.withThreadName(null), new RuntimeException(error.getMessage()));
                             return;
                         }
+                    }
+
+                    // Discord refused the components v2 layout: send the classic embed with the video attached
+                    if (v2 && response.code() == 400) {
+                        log.warn("Discord rejected the clip-inside-embed message ({}); sending the video as an attachment instead", body);
+                        executor.execute(() -> sendMessage(url, mBody, image, attempt, false));
+                        return;
                     }
 
                     // retry with no change to NotificationBody
@@ -388,14 +403,13 @@ public class DiscordMessageHandler {
         return mBody;
     }
 
-    private RequestBody createBody(NotificationBody<?> mBody, @Nullable RequestBody image) {
-        String payload = gson.toJson(mBody);
-
+    private RequestBody createBody(NotificationBody<?> mBody, @Nullable RequestBody image, boolean v2) {
         if (image != null) {
             MediaType type = image.contentType();
             String extension = MediaType.parse("image/gif").equals(type) ? "gif"
                 : MediaType.parse("video/mp4").equals(type) ? "mp4" : "png";
             String screenshotFileName = computeScreenshotName(config.screenshotFilenameTemplate(), mBody, extension);
+            String payload = v2 ? ComponentsV2.payload(gson, mBody, screenshotFileName) : gson.toJson(mBody);
             return new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", payload)
@@ -403,7 +417,7 @@ public class DiscordMessageHandler {
                 .build();
         }
 
-        return RequestBody.create(JSON, payload);
+        return RequestBody.create(JSON, gson.toJson(mBody));
     }
 
     /**

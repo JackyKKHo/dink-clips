@@ -2490,4 +2490,17 @@ public interface DinkPluginConfig extends Config {
     default int clipMemoryMb() {
         return 96;
     }
+
+    @ConfigItem(
+        keyName = "clipInsideEmbed",
+        name = "Video Inside Embed",
+        description = "On Discord, put MP4 clips inside the notification box (a components v2 message)<br/>" +
+            "instead of as a separate video under it. Falls back to the separate video if Discord refuses it.<br/>" +
+            "Other webhook endpoints always get the classic message.",
+        position = 5,
+        section = clipSection
+    )
+    default boolean clipInsideEmbed() {
+        return true;
+    }
 }
