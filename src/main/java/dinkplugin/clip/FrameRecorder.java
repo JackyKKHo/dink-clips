@@ -144,7 +144,9 @@ public class FrameRecorder {
 
         List<Rectangle> masks = privacyMasks();
         Dimension game = client.getRealDimensions();
-        int maxWidth = effectiveMaxWidth(config.clipMaxWidth(), fps, game);
+        // budget by the aspect of what is actually captured (stretched canvas may differ from the game size)
+        Dimension captured = client.isStretchedEnabled() ? client.getStretchedDimensions() : game;
+        int maxWidth = effectiveMaxWidth(config.clipMaxWidth(), fps, captured);
         int gen = generation.get();
         inFlight.incrementAndGet();
         lastRequestAt = now;

@@ -37,3 +37,7 @@ The prompts follow the structure researched for the earlier KC Drop Log project:
 |---|---|---|
 | F1 | At a high *Clip Max Width* or *Clip Frame Rate*, the 48 MB cap evicted the "4 s before" part of the clip. | The recording width is clamped so that a full 6 s window always fits the budget (about 855 px at 10 fps and 605 px at 20 fps for 16:9). Tests check every fps from 5 to 20. |
 | F2 | (low) The stale-request reset could write off a merely slow worker, letting full-size images pile up. | Requested and queued frames are counted separately. Only requests whose callback never arrived are written off, never queued work, and a generation counter ignores late callbacks. |
+
+## Round 3
+
+**Reviewer: SHIP.** It confirmed both round-2 fixes. One low finding: the width clamp used the game's aspect ratio rather than the stretched canvas's. Fixed: the clamp now uses `getStretchedDimensions()` when stretched mode is on.
