@@ -6,7 +6,7 @@ enter**, and no data goes to the authors of Dink or of this fork.
 
 ## What clips record
 
-- While at least one notifier has both **Send Image** and **Send 5s Clip** on, the plugin keeps the last few seconds of the game window in memory. The frames are downscaled, at most about 6 seconds and 120 frames.
+- While at least one notifier has both **Send Image** and **Send 5s Clip** on, the plugin keeps the last few seconds of the game window in memory. The frames are downscaled, at most about 6 seconds, 180 frames and 64 MB.
 - When one of those notifications fires, the plugin takes the frames from 4 s before to 1 s after it, encodes them as a GIF, and uploads it with the notification to **your** webhook(s), just as Dink uploads a screenshot.
 
 ## What clips never do
@@ -24,7 +24,7 @@ messages are **blacked out in every recorded frame**:
 | Setting | Clips |
 |---|---|
 | Hide None | nothing masked |
-| Hide Split PMs (default) | split private messages blacked out |
+| Hide Split PMs (default) | each visible split private message line blacked out |
 | Hide All | chat box and split private messages blacked out |
 
 Anything else on screen, such as overlays, your inventory, or other players' names, is shown, just as in a Dink screenshot. If that is a concern, turn the clip option off for that notifier.

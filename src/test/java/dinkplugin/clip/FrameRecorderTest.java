@@ -38,8 +38,8 @@ class FrameRecorderTest {
     @Test
     void bufferIsBoundedByTimeAndCount() {
         for (int i = 0; i < 1000; i++) recorder.add(new ClipFrame(1, 1, new short[1], i * 10L));
-        // 6 seconds kept at 10ms spacing would be 600 frames; the hard cap is 20 fps * 6s
-        assertEquals(120, recorder.size());
+        // 6 seconds kept at 10ms spacing would be 600 frames; the hard cap is MAX_FPS * 6s
+        assertEquals(FrameRecorder.MAX_FPS * 6, recorder.size());
         for (int i = 0; i < 10; i++) recorder.add(new ClipFrame(1, 1, new short[1], 100_000L + i * 1000L));
         // the old frames are now far outside the 6s window
         assertEquals(7, recorder.size());
@@ -101,22 +101,42 @@ class FrameRecorderTest {
     void effectiveWidthKeepsTheFullWindowInsideTheBudget() {
         Dimension hd = new Dimension(1920, 1080);
         assertEquals(560, FrameRecorder.effectiveMaxWidth(560, 10, hd));
-        for (int fps = 5; fps <= 20; fps++) {
+        for (int fps = 5; fps <= FrameRecorder.MAX_FPS; fps++) {
             int w = FrameRecorder.effectiveMaxWidth(1280, fps, hd);
             int h = (int) Math.ceil(w * 1080.0 / 1920);
             long windowBytes = 2L * w * h * (fps * 6 + 1);
             assertTrue(windowBytes <= FrameRecorder.MAX_BUFFER_BYTES, fps + " fps: " + w + "px");
         }
-        assertEquals(605, FrameRecorder.effectiveMaxWidth(1280, 20, hd), 6);
+        assertEquals(699, FrameRecorder.effectiveMaxWidth(1280, 20, hd), 6);
+        assertEquals(572, FrameRecorder.effectiveMaxWidth(1280, 30, hd), 6);
         assertEquals(160, FrameRecorder.effectiveMaxWidth(10, 20, hd));
     }
 
     @Test
     void maxSettingsStillKeepFourSecondsBeforeTheTrigger() {
         Dimension hd = new Dimension(1920, 1080);
-        int w = FrameRecorder.effectiveMaxWidth(1280, 20, hd), h = w * 1080 / 1920;
-        for (int t = 0; t <= 6000; t += 50) recorder.add(new ClipFrame(w, h, new short[w * h], t));
+        int w = FrameRecorder.effectiveMaxWidth(1280, 30, hd), h = w * 1080 / 1920;
+        for (int t = 0; t <= 6000; t += 33) recorder.add(new ClipFrame(w, h, new short[w * h], t));
         List<ClipFrame> clip = recorder.window(5000 - FrameRecorder.BEFORE_MS, 5000 + FrameRecorder.AFTER_MS);
-        assertEquals(1000, clip.get(0).getTimestamp(), "history before the trigger was evicted");
+        assertTrue(clip.get(0).getTimestamp() <= 1033, "history before the trigger was evicted: " + clip.get(0).getTimestamp());
+    }
+    @Test
+    void splitPmMaskCoversOnlyTheTextLinesNotTheWholeLayer() {
+        net.runelite.api.widgets.Widget layer = Mockito.mock(net.runelite.api.widgets.Widget.class);
+        when(layer.getBounds()).thenReturn(new Rectangle(0, 0, 500, 300)); // invisible layer over the game view
+        net.runelite.api.widgets.Widget line = Mockito.mock(net.runelite.api.widgets.Widget.class);
+        when(line.getText()).thenReturn("From Friend: hi");
+        when(line.getBounds()).thenReturn(new Rectangle(5, 280, 120, 14));
+        net.runelite.api.widgets.Widget empty = Mockito.mock(net.runelite.api.widgets.Widget.class);
+        when(empty.getText()).thenReturn("");
+        when(empty.getBounds()).thenReturn(new Rectangle(5, 266, 120, 14));
+        net.runelite.api.widgets.Widget hidden = Mockito.mock(net.runelite.api.widgets.Widget.class);
+        when(hidden.isHidden()).thenReturn(true);
+        when(hidden.getText()).thenReturn("To Friend: secret");
+        when(layer.getDynamicChildren()).thenReturn(new net.runelite.api.widgets.Widget[] {line, empty, hidden});
+
+        List<Rectangle> masks = new java.util.ArrayList<>();
+        FrameRecorder.addTextBounds(masks, layer, 0);
+        assertEquals(List.of(new Rectangle(5, 280, 120, 14)), masks);
     }
 }

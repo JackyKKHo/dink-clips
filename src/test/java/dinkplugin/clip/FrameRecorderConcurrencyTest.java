@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class FrameRecorderConcurrencyTest {
 
-    private static final int CAP = 120;
+    private static final int CAP = FrameRecorder.MAX_FPS * 6;
 
     private final DinkPluginConfig config = Mockito.mock(DinkPluginConfig.class);
     private final DrawManager drawManager = Mockito.mock(DrawManager.class);

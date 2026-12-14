@@ -2423,11 +2423,12 @@ public interface DinkPluginConfig extends Config {
     @ConfigItem(
         keyName = "clipFps",
         name = "Clip Frame Rate",
-        description = "Frames per second recorded for clips (5-20). Higher is smoother but bigger and uses more CPU.",
+        description = "Frames per second recorded for clips (5-30). Higher is smoother, but clips get bigger,<br/>" +
+            "each frame costs a GPU readback, and the max width is lowered to fit memory (about 570 px at 30 fps).",
         position = 1,
         section = clipSection
     )
-    @Range(min = 5, max = 20)
+    @Range(min = 5, max = 30)
     default int clipFps() {
         return 10;
     }
@@ -2436,8 +2437,8 @@ public interface DinkPluginConfig extends Config {
         keyName = "clipMaxWidth",
         name = "Clip Max Width",
         description = "Frames are downscaled to at most this many pixels wide (160-1280).<br/>" +
-            "Lowered automatically when needed so 6 seconds fit in a 48 MB memory budget<br/>" +
-            "(at 10 fps that is about 860 px for 16:9, at 20 fps about 610 px).<br/>" +
+            "Lowered automatically when needed so 6 seconds fit in a 64 MB memory budget<br/>" +
+            "(for 16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps).<br/>" +
             "Clips are shrunk further automatically if they would exceed Discord's upload limit.",
         position = 2,
         section = clipSection

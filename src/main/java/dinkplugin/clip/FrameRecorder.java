@@ -53,7 +53,9 @@ public class FrameRecorder {
     /** a frame request older than this never got its callback (e.g. failed GPU readback): forget it */
     private static final long IN_FLIGHT_STALE_MS = 1_000;
     /** memory budget for buffered frames (15-bit pixels, 2 bytes each) */
-    static final long MAX_BUFFER_BYTES = 48L * 1024 * 1024;
+    static final long MAX_BUFFER_BYTES = 64L * 1024 * 1024;
+    /** highest supported capture rate (the game itself renders at 50 fps) */
+    public static final int MAX_FPS = 30;
 
     private final Client client;
     private final DrawManager drawManager;
@@ -120,7 +122,7 @@ public class FrameRecorder {
         if (!running) return;
         long now = now();
         if (now < nextCaptureAt) return;
-        int fps = Math.max(1, Math.min(config.clipFps(), 20));
+        int fps = Math.max(1, Math.min(config.clipFps(), MAX_FPS));
         nextCaptureAt = now + 1000L / fps;
 
         GameState state = client.getGameState();
@@ -241,7 +243,7 @@ public class FrameRecorder {
         long keepFrom = frame.getTimestamp() - (BEFORE_MS + AFTER_MS + 1_000);
         while (!buffer.isEmpty() && buffer.peekFirst().getTimestamp() < keepFrom) bufferBytes -= bytes(buffer.pollFirst());
         // hard caps regardless of timestamps, so memory is bounded even with a broken clock or max settings
-        int cap = 20 * (int) ((BEFORE_MS + AFTER_MS + 1_000) / 1000);
+        int cap = MAX_FPS * (int) ((BEFORE_MS + AFTER_MS + 1_000) / 1000);
         while (buffer.size() > 1 && (buffer.size() > cap || bufferBytes > MAX_BUFFER_BYTES)) bufferBytes -= bytes(buffer.pollFirst());
     }
 
@@ -288,8 +290,26 @@ public class FrameRecorder {
         List<Rectangle> masks = new ArrayList<>(2);
         ChatPrivacyMode mode = config.chatPrivacy();
         if (mode == ChatPrivacyMode.HIDE_ALL) addBounds(masks, InterfaceID.Chatbox.CHATAREA);
-        if (mode != ChatPrivacyMode.HIDE_NONE) addBounds(masks, InterfaceID.PmChat.CONTAINER);
+        if (mode != ChatPrivacyMode.HIDE_NONE) addTextBounds(masks, client.getWidget(InterfaceID.PmChat.CONTAINER), 0);
         return masks;
+    }
+
+    /**
+     * The split-PM container is an invisible layer spanning much of the game view, so masking its bounds
+     * blacked out half the screen. Mask only the visible text lines inside it instead.
+     */
+    @VisibleForTesting
+    static void addTextBounds(List<Rectangle> masks, @Nullable Widget w, int depth) {
+        if (w == null || w.isHidden() || depth > 4 || masks.size() > 64) return;
+        String text = w.getText();
+        if (text != null && !text.isBlank()) {
+            Rectangle r = w.getBounds();
+            if (r != null && r.width > 0 && r.height > 0) masks.add(r);
+        }
+        for (Widget[] group : new Widget[][] {w.getDynamicChildren(), w.getStaticChildren(), w.getNestedChildren()}) {
+            if (group == null) continue;
+            for (Widget c : group) addTextBounds(masks, c, depth + 1);
+        }
     }
 
     private void addBounds(List<Rectangle> masks, int componentId) {

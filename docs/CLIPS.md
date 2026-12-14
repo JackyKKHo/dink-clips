@@ -9,8 +9,8 @@ covering **4 seconds before** the notification and **1 second after** it. Everyt
 | Where | Key | Default | Meaning |
 |---|---|---|---|
 | Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | **off** (opt-in) | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
-| Video Clips | `clipFps` | 10 | Frames per second recorded (5–20). |
-| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 48 MB (about 855 px at 10 fps, 605 px at 20 fps). |
+| Video Clips | `clipFps` | 10 | Frames per second recorded (5–30). |
+| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 64 MB (16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps). |
 
 ## Flow
 
@@ -21,7 +21,7 @@ DrawManager everyFrame ─► FrameRecorder.onEveryFrame
    bank PIN open → clear buffer, skip
    read chat/PM widget bounds (privacy masks)
    requestNextFrameListener ───────────────► toFrame(): downscale, black out masks,
-                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 120 frames, ≤ 48 MB)
+                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 180 frames, ≤ 64 MB)
    region load (LOADING) → pause, keep history; logout / login screen → clear
    frame size changes (resize, mode switch) → clear (one GIF = one size)
 
@@ -58,7 +58,7 @@ If no clip notifier is enabled, `onEveryFrame` returns after a clock comparison 
 
 While recording, capture is throttled to `clipFps`, and each capture is a full-frame readback on the client thread. With the GPU plugin that means a synchronous `glReadPixels` of the whole canvas, the same thing a Dink screenshot costs, but done `clipFps` times a second. On most PCs this doesn't show; on weak GPUs or at 4K, lower *Clip Frame Rate*. That cost is why clips are **off by default**.
 
-Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 120 frames and 48 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
+Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 180 frames and 64 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
 
 If the plugin stops while a clip is pending, the clip completes empty and the notification still goes out with its screenshot.
 
@@ -72,6 +72,8 @@ If the plugin stops while a clip is pending, the clip completes empty and the no
 - `BaseNotifier.createMessage(..., sendClip, ...)`: used by Loot, Pet, Collection and Death notifiers
 
 ## Known limits
+
+- **Split private messages** are masked line by line (the visible text widgets inside the PM layer), not the whole PM layer. The layer is invisible and spans much of the game view, and masking it blacked out half the clip (fixed 2026-12-14).
 
 - GIF means 256 colours. Gradients band slightly; game art survives well.
 - The clip shows what RuneLite draws, overlays included (the same as Dink screenshots).
