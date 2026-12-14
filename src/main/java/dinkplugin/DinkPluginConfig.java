@@ -2436,6 +2436,8 @@ public interface DinkPluginConfig extends Config {
         keyName = "clipMaxWidth",
         name = "Clip Max Width",
         description = "Frames are downscaled to at most this many pixels wide (160-1280).<br/>" +
+            "Lowered automatically when needed so 6 seconds fit in a 48 MB memory budget<br/>" +
+            "(at 10 fps that is about 860 px for 16:9, at 20 fps about 610 px).<br/>" +
             "Clips are shrunk further automatically if they would exceed Discord's upload limit.",
         position = 2,
         section = clipSection

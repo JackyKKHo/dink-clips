@@ -60,7 +60,12 @@ public class FrameRecorder {
     private final DinkPluginConfig config;
 
     private final Deque<ClipFrame> buffer = new ArrayDeque<>();
+    /** frames requested from DrawManager whose callback has not arrived yet */
     private final AtomicInteger inFlight = new AtomicInteger();
+    /** frames handed to the capture worker and not yet processed (these hold full-size images) */
+    private final AtomicInteger queued = new AtomicInteger();
+    /** bumped when outstanding requests are written off, so their late callbacks are ignored */
+    private final AtomicInteger generation = new AtomicInteger();
     private final java.util.Set<CompletableFuture<byte[]>> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private long bufferBytes;
     private volatile long lastRequestAt;
@@ -81,7 +86,9 @@ public class FrameRecorder {
     /** Called from plugin start-up. Recording itself only happens while {@link #wanted()} is true. */
     public synchronized void start() {
         if (running) return;
+        generation.incrementAndGet();
         inFlight.set(0);
+        queued.set(0);
         worker = Executors.newSingleThreadScheduledExecutor(daemon("dink-clip-capture"));
         encoder = Executors.newSingleThreadExecutor(daemon("dink-clip-encode"));
         running = true;
@@ -113,7 +120,8 @@ public class FrameRecorder {
         if (!running) return;
         long now = now();
         if (now < nextCaptureAt) return;
-        nextCaptureAt = now + 1000L / Math.max(1, Math.min(config.clipFps(), 20));
+        int fps = Math.max(1, Math.min(config.clipFps(), 20));
+        nextCaptureAt = now + 1000L / fps;
 
         GameState state = client.getGameState();
         if (state == GameState.LOADING) return; // region load / teleport: pause, keep history
@@ -126,22 +134,26 @@ public class FrameRecorder {
             clear();
             return;
         }
-        if (inFlight.get() >= MAX_IN_FLIGHT) {
-            if (now - lastRequestAt < IN_FLIGHT_STALE_MS) return; // worker is behind: skip rather than queue memory
-            inFlight.set(0); // callbacks were dropped (DrawManager discards listeners when a readback fails)
+        if (inFlight.get() + queued.get() >= MAX_IN_FLIGHT) {
+            // a slow worker is never written off (that would let full-size images pile up);
+            // only requests whose DrawManager callback never came (failed readback) are, after 1 s
+            if (queued.get() > 0 || now - lastRequestAt < IN_FLIGHT_STALE_MS) return;
+            generation.incrementAndGet();
+            inFlight.set(0);
         }
 
         List<Rectangle> masks = privacyMasks();
         Dimension game = client.getRealDimensions();
-        int maxWidth = Math.max(160, config.clipMaxWidth());
+        int maxWidth = effectiveMaxWidth(config.clipMaxWidth(), fps, game);
+        int gen = generation.get();
         inFlight.incrementAndGet();
         lastRequestAt = now;
         drawManager.requestNextFrameListener(image -> {
+            if (gen != generation.get()) return; // written off (or recorder restarted): counters already reset
+            inFlight.decrementAndGet();
             ScheduledExecutorService w = worker;
-            if (w == null || w.isShutdown()) {
-                inFlight.decrementAndGet();
-                return;
-            }
+            if (w == null || w.isShutdown()) return;
+            queued.incrementAndGet();
             try {
                 w.execute(() -> {
                     try {
@@ -149,13 +161,28 @@ public class FrameRecorder {
                     } catch (Exception e) {
                         log.debug("Failed to process clip frame", e);
                     } finally {
-                        inFlight.decrementAndGet();
+                        queued.decrementAndGet();
                     }
                 });
             } catch (Exception e) {
-                inFlight.decrementAndGet();
+                queued.decrementAndGet();
             }
         });
+    }
+
+    /**
+     * The configured width, lowered when needed so that a full 6 s window at {@code fps} fits in
+     * {@link #MAX_BUFFER_BYTES}; otherwise the byte cap would evict the "before" part of the clip.
+     */
+    @VisibleForTesting
+    static int effectiveMaxWidth(int configured, int fps, @Nullable Dimension game) {
+        int width = Math.max(160, configured);
+        // +2: the window is inclusive at both ends, and height rounds up
+        long frames = (long) fps * ((BEFORE_MS + AFTER_MS + 1_000) / 1000) + 2;
+        long pixelBudget = MAX_BUFFER_BYTES / (2 * frames);
+        double aspect = game != null && game.width > 0 && game.height > 0 ? (double) game.height / game.width : 9.0 / 16;
+        int budgetWidth = (int) Math.sqrt(pixelBudget / aspect);
+        return Math.max(160, Math.min(width, budgetWidth));
     }
 
     /**

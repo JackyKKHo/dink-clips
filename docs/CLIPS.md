@@ -10,7 +10,7 @@ covering **4 seconds before** the notification and **1 second after** it. Everyt
 |---|---|---|---|
 | Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | **off** (opt-in) | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
 | Video Clips | `clipFps` | 10 | Frames per second recorded (5–20). |
-| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. |
+| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 48 MB (about 855 px at 10 fps, 605 px at 20 fps). |
 
 ## Flow
 

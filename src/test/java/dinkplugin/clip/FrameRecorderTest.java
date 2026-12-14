@@ -97,4 +97,26 @@ class FrameRecorderTest {
         // outside the chat -> white
         assertEquals(0xFFFFFF, ClipFrame.rgb888(f.getPixels()[100 * 500 + 400]));
     }
+    @Test
+    void effectiveWidthKeepsTheFullWindowInsideTheBudget() {
+        Dimension hd = new Dimension(1920, 1080);
+        assertEquals(560, FrameRecorder.effectiveMaxWidth(560, 10, hd));
+        for (int fps = 5; fps <= 20; fps++) {
+            int w = FrameRecorder.effectiveMaxWidth(1280, fps, hd);
+            int h = (int) Math.ceil(w * 1080.0 / 1920);
+            long windowBytes = 2L * w * h * (fps * 6 + 1);
+            assertTrue(windowBytes <= FrameRecorder.MAX_BUFFER_BYTES, fps + " fps: " + w + "px");
+        }
+        assertEquals(605, FrameRecorder.effectiveMaxWidth(1280, 20, hd), 6);
+        assertEquals(160, FrameRecorder.effectiveMaxWidth(10, 20, hd));
+    }
+
+    @Test
+    void maxSettingsStillKeepFourSecondsBeforeTheTrigger() {
+        Dimension hd = new Dimension(1920, 1080);
+        int w = FrameRecorder.effectiveMaxWidth(1280, 20, hd), h = w * 1080 / 1920;
+        for (int t = 0; t <= 6000; t += 50) recorder.add(new ClipFrame(w, h, new short[w * h], t));
+        List<ClipFrame> clip = recorder.window(5000 - FrameRecorder.BEFORE_MS, 5000 + FrameRecorder.AFTER_MS);
+        assertEquals(1000, clip.get(0).getTimestamp(), "history before the trigger was evicted");
+    }
 }
