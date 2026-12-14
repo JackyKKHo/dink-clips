@@ -147,4 +147,16 @@ class GifEncoderTest {
         assertEquals(0x000000, ClipFrame.rgb888(ClipFrame.rgb555(0x000000)));
         assertEquals(0xFF0000, ClipFrame.rgb888(ClipFrame.rgb555(0xFF0000)));
     }
+
+    @Test
+    void sixtyFpsGifIsThinnedToKeepRealSpeed() {
+        List<ClipFrame> frames = new ArrayList<>();
+        for (int i = 0; i <= 300; i++) frames.add(solid(1, 1, i % 2 == 0 ? 0xFF0000 : 0x0000FF, Math.round(i * 1000.0 / 60)));
+        List<ClipFrame> thin = GifEncoder.thin(frames, 20);
+        assertSame(frames.get(300), thin.get(thin.size() - 1), "trigger frame kept");
+        int total = 0;
+        for (int d : GifEncoder.delays(thin)) total += d;
+        // 5 s of footage plays for ~5 s (the last frame's delay adds one more interval)
+        assertEquals(500, total, 6);
+    }
 }

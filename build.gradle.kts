@@ -54,6 +54,7 @@ tasks.withType<JavaCompile> {
 }
 
 tasks.test {
+    maxHeapSize = "2g" // the opt-in 60 fps clip benchmark buffers ~500 MB of frames, like the client would
     useJUnitPlatform {
         excludeTags("generator")
     }

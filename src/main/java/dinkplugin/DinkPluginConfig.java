@@ -2448,12 +2448,13 @@ public interface DinkPluginConfig extends Config {
     @ConfigItem(
         keyName = "clipFps",
         name = "Clip Frame Rate",
-        description = "Frames per second recorded for clips (5-30). Higher is smoother, but clips get bigger,<br/>" +
-            "each frame costs a GPU readback, and the max width is lowered to fit memory (about 570 px at 30 fps).",
+        description = "Frames per second recorded for clips (5-60). Higher is smoother, but clips get bigger,<br/>" +
+            "each frame costs a GPU readback, and the max width is lowered to fit Clip Memory.<br/>" +
+            "The game draws 50 fps unless the GPU plugin's Unlock FPS is on, so above 50 also needs that.",
         position = 1,
         section = clipSection
     )
-    @Range(min = 5, max = 30)
+    @Range(min = 5, max = 60)
     default int clipFps() {
         return 10;
     }
@@ -2462,8 +2463,8 @@ public interface DinkPluginConfig extends Config {
         keyName = "clipMaxWidth",
         name = "Clip Max Width",
         description = "Frames are downscaled to at most this many pixels wide (160-1280).<br/>" +
-            "Lowered automatically when needed so 6 seconds fit in a 96 MB memory budget<br/>" +
-            "(for 16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps).<br/>" +
+            "Lowered automatically when needed so 6 seconds fit in Clip Memory<br/>" +
+            "(16:9 at 96 MB: about 980 px at 10 fps, 570 px at 30 fps, 410 px at 60 fps).<br/>" +
             "Clips are shrunk further automatically if they would exceed Discord's upload limit.",
         position = 2,
         section = clipSection
@@ -2472,5 +2473,21 @@ public interface DinkPluginConfig extends Config {
     @Units(Units.PIXELS)
     default int clipMaxWidth() {
         return 560;
+    }
+
+    @ConfigItem(
+        keyName = "clipMemoryMb",
+        name = "Clip Memory",
+        description = "Memory used to hold the last 6 seconds of frames (64-1024 MB).<br/>" +
+            "More memory allows wider clips at high frame rates. 16:9 at 60 fps:<br/>" +
+            "96 MB = about 410 px, 256 MB = 660 px, 512 MB = 940 px.<br/>" +
+            "Keep it well under the memory RuneLite is allowed to use.",
+        position = 4,
+        section = clipSection
+    )
+    @Range(min = 64, max = 1024)
+    @Units(" MB")
+    default int clipMemoryMb() {
+        return 96;
     }
 }

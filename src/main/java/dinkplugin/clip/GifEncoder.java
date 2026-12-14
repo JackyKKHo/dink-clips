@@ -42,6 +42,7 @@ public final class GifEncoder {
         for (ClipFrame f : frames) {
             if (f.getWidth() == w && f.getHeight() == h) usable.add(f.to15Bit()); // convert once, locally
         }
+        usable = thin(usable, MIN_DELAY_CS * 10L);
 
         int[] palette = buildPalette(usable);
         byte[] lut = buildLookup(usable, palette);
@@ -111,6 +112,30 @@ public final class GifEncoder {
             writeFrame(out, new byte[] {(byte) TRANSPARENT}, 1, 0, 0, 1, 1, chunk, true);
             cs -= chunk;
         }
+    }
+
+    /**
+     * GIF delays can't go below {@link #MIN_DELAY_CS} (50 fps): drop frames that come sooner than that after
+     * the previous kept frame, so a 60 fps recording plays at real speed (as ~30 fps) instead of slowed down.
+     * The last frame (the notification moment) is always kept.
+     */
+    static List<ClipFrame> thin(List<ClipFrame> frames, long minGapMs) {
+        if (frames.size() < 3) return frames;
+        List<ClipFrame> out = new ArrayList<>(frames.size());
+        out.add(frames.get(0));
+        for (int i = 1; i < frames.size() - 1; i++) {
+            if (!tooSoon(out.get(out.size() - 1), frames.get(i), minGapMs)) out.add(frames.get(i));
+        }
+        ClipFrame last = frames.get(frames.size() - 1);
+        if (out.size() > 1 && tooSoon(out.get(out.size() - 1), last, minGapMs)) out.remove(out.size() - 1);
+        out.add(last);
+        return out;
+    }
+
+    /** out-of-order or equal timestamps (a clock jump) are never "too soon": those frames are kept */
+    private static boolean tooSoon(ClipFrame prev, ClipFrame next, long minGapMs) {
+        long gap = next.getTimestamp() - prev.getTimestamp();
+        return gap > 0 && gap < minGapMs;
     }
 
     /** Per-frame delays in centiseconds, from timestamps, carrying rounding error forward. */

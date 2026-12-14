@@ -106,4 +106,13 @@ class Mp4EncoderTest {
         ClipFrame g = f.to15Bit();
         assertSame(g, g.to15Bit());
     }
+
+    @Test
+    void sixtyFpsTimestampsGiveA60FpsGrid() {
+        List<ClipFrame> frames = new ArrayList<>();
+        for (int i = 0; i <= 300; i++) frames.add(ClipFrame.ofRgb(2, 2, new byte[12], Math.round(i * 1000.0 / 60))); // 16/17 ms
+        double interval = Mp4Encoder.frameInterval(frames);
+        assertEquals(1000.0 / 60, interval, 0.05);
+        assertEquals(301, Mp4Encoder.resample(frames, interval).size(), "no frames dropped or doubled");
+    }
 }

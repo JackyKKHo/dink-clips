@@ -231,7 +231,7 @@ class FrameRecorderCaptureTest {
         long t = FrameRecorder.now();
         for (int i = 0; i < 150; i++) {
             recorder.add(sized(1280, 720, t + i * 50L));
-            assertTrue(recorder.bufferBytes() <= FrameRecorder.MAX_BUFFER_BYTES, "bytes " + recorder.bufferBytes());
+            assertTrue(recorder.bufferBytes() <= FrameRecorder.DEFAULT_BUFFER_BYTES, "bytes " + recorder.bufferBytes());
         }
         assertEquals(recorder.size() * 2L * 1280 * 720, recorder.bufferBytes(), "byte accounting drifted");
         assertTrue(recorder.size() >= 2, "a clip needs at least 2 frames even at max settings");
@@ -250,7 +250,7 @@ class FrameRecorderCaptureTest {
     void singleFrameLargerThanBudgetIsKeptAlone() {
         // a (hypothetical) frame over the budget must not loop forever or empty the buffer
         recorder.add(sized(2, 2, FrameRecorder.now()));
-        int px = (int) (FrameRecorder.MAX_BUFFER_BYTES / 2) + 1;
+        int px = (int) (FrameRecorder.DEFAULT_BUFFER_BYTES / 2) + 1;
         recorder.add(new ClipFrame(px, 1, new short[px], FrameRecorder.now()));
         assertEquals(1, recorder.size());
     }

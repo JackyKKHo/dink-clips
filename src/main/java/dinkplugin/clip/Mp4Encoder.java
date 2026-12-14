@@ -44,7 +44,7 @@ public final class Mp4Encoder {
             if (f.getWidth() == ref.getWidth() && f.getHeight() == ref.getHeight()) usable.add(f);
         }
         if (usable.size() < 2) return null;
-        long interval = medianInterval(usable);
+        double interval = frameInterval(usable);
         List<ClipFrame> timed = resample(usable, interval);
         String fps = String.format(Locale.ROOT, "%.3f", 1000.0 / interval);
 
@@ -62,22 +62,46 @@ public final class Mp4Encoder {
         long[] gaps = new long[frames.size() - 1];
         for (int i = 1; i < frames.size(); i++) gaps[i - 1] = frames.get(i).getTimestamp() - frames.get(i - 1).getTimestamp();
         Arrays.sort(gaps);
-        return Math.max(17, Math.min(1000, gaps[gaps.length / 2])); // 17 ms = ~60 fps cap
+        return Math.max(16, Math.min(1000, gaps[gaps.length / 2]));
     }
+
+    /**
+     * The capture interval in fractional ms: the mean of the "normal" gaps (within 50% of the median), so
+     * 60 fps (16.67 ms, timestamps alternating 16 and 17) plays at 60 and not 58.8 or 62.5.
+     */
+    static double frameInterval(List<ClipFrame> frames) {
+        long median = medianInterval(frames);
+        double sum = 0;
+        int n = 0;
+        for (int i = 1; i < frames.size(); i++) {
+            long gap = frames.get(i).getTimestamp() - frames.get(i - 1).getTimestamp();
+            if (gap >= median / 2.0 && gap <= median * 1.5) {
+                sum += gap;
+                n++;
+            }
+        }
+        double mean = n > 0 ? sum / n : median;
+        return Math.max(1000.0 / MAX_FPS, Math.min(1000, mean));
+    }
+
+    /** highest output frame rate */
+    static final int MAX_FPS = 60;
 
     /**
      * MP4 is written at a constant rate, so lay frames on a fixed grid: each output frame shows the latest
      * recorded frame at that time. A gap (e.g. a region load) then holds the last image for its real length
      * instead of speeding up the whole clip.
      */
-    static List<ClipFrame> resample(List<ClipFrame> frames, long interval) {
+    static List<ClipFrame> resample(List<ClipFrame> frames, double interval) {
         List<ClipFrame> out = new ArrayList<>();
         long start = frames.get(0).getTimestamp(), end = frames.get(frames.size() - 1).getTimestamp();
         int k = 0;
-        for (long t = start; t <= end + interval / 2; t += interval) {
+        for (int i = 0; ; i++) {
+            double t = start + i * interval; // multiply, never accumulate, so fractional steps don't drift
+            if (t > end + interval / 2) break;
             while (k + 1 < frames.size() && frames.get(k + 1).getTimestamp() <= t + interval / 2) k++;
             out.add(frames.get(k));
-            if (out.size() > 60 * 10) break; // safety: never more than 10 s at 60 fps
+            if (out.size() > MAX_FPS * 10) break; // safety: never more than 10 s at 60 fps
         }
         return out;
     }
@@ -86,7 +110,7 @@ public final class Mp4Encoder {
     static double averageFps(List<ClipFrame> frames) {
         long span = frames.get(frames.size() - 1).getTimestamp() - frames.get(0).getTimestamp();
         if (span <= 0) return 10;
-        return Math.max(1, Math.min(60, (frames.size() - 1) * 1000.0 / span));
+        return Math.max(1, Math.min(MAX_FPS, (frames.size() - 1) * 1000.0 / span));
     }
 
     @Nullable

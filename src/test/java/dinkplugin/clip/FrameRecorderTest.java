@@ -105,7 +105,7 @@ class FrameRecorderTest {
             int w = FrameRecorder.effectiveMaxWidth(1280, fps, hd);
             int h = (int) Math.ceil(w * 1080.0 / 1920);
             long windowBytes = (long) FrameRecorder.BYTES_PER_PIXEL * w * h * (fps * 6 + 1);
-            assertTrue(windowBytes <= FrameRecorder.MAX_BUFFER_BYTES, fps + " fps: " + w + "px");
+            assertTrue(windowBytes <= FrameRecorder.DEFAULT_BUFFER_BYTES, fps + " fps: " + w + "px");
         }
         assertEquals(699, FrameRecorder.effectiveMaxWidth(1280, 20, hd), 6);
         assertEquals(572, FrameRecorder.effectiveMaxWidth(1280, 30, hd), 6);
@@ -167,5 +167,25 @@ class FrameRecorderTest {
         assertEquals(2_000_000 + interval, FrameRecorder.nextDeadline(0, 2_000_000, interval));
         // normal case: one interval after the previous deadline, even if this frame was late
         assertEquals(66_666, FrameRecorder.nextDeadline(33_333, 40_000, interval));
+    }
+
+    @Test
+    void sixtyFpsCapturesEveryFrameOfAnUnlocked60FpsClient() {
+        assertEquals(600, capturesIn10s(60, 16_667), 2);
+        // a 50 fps client can't give more than 50 a second
+        assertEquals(500, capturesIn10s(60, 20_000), 2);
+    }
+
+    @Test
+    void clipMemorySettingScalesTheWidthBudget() {
+        assertEquals(FrameRecorder.DEFAULT_BUFFER_BYTES, FrameRecorder.budgetBytes(0), "unset = default");
+        assertEquals(512L << 20, FrameRecorder.budgetBytes(512));
+        assertEquals(1024L << 20, FrameRecorder.budgetBytes(5000));
+        Dimension hd = new Dimension(1920, 1080);
+        assertEquals(406, FrameRecorder.effectiveMaxWidth(1280, 60, hd), 6);
+        int w = FrameRecorder.effectiveMaxWidth(1280, 60, hd, FrameRecorder.budgetBytes(512));
+        assertEquals(937, w, 6);
+        long windowBytes = (long) FrameRecorder.BYTES_PER_PIXEL * w * (int) Math.ceil(w * 1080.0 / 1920) * (60 * 6 + 1);
+        assertTrue(windowBytes <= FrameRecorder.budgetBytes(512));
     }
 }

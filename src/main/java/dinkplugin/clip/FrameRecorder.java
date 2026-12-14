@@ -53,12 +53,17 @@ public class FrameRecorder {
     private static final int MAX_IN_FLIGHT = 2;
     /** a frame request older than this never got its callback (e.g. failed GPU readback): forget it */
     private static final long IN_FLIGHT_STALE_MS = 1_000;
-    /** memory budget for buffered frames (15-bit pixels, 2 bytes each) */
-    static final long MAX_BUFFER_BYTES = 96L * 1024 * 1024;
+    /** default memory budget for buffered frames (the "Clip Memory" setting, when unset) */
+    static final long DEFAULT_BUFFER_BYTES = 96L * 1024 * 1024;
+    /** the setting's allowed range, in MB */
+    public static final int MIN_BUFFER_MB = 64, MAX_BUFFER_MB = 1024;
     /** recorded frames keep 24-bit colour */
     static final int BYTES_PER_PIXEL = 3;
-    /** highest supported capture rate (the game itself renders at 50 fps) */
-    public static final int MAX_FPS = 30;
+    /**
+     * highest supported capture rate. The game renders at 50 fps unless the GPU plugin's "Unlock FPS" is on,
+     * and a clip can never have more frames per second than the game draws.
+     */
+    public static final int MAX_FPS = 60;
 
     private final Client client;
     private final DrawManager drawManager;
@@ -73,6 +78,8 @@ public class FrameRecorder {
     private final AtomicInteger generation = new AtomicInteger();
     private final java.util.Set<CompletableFuture<?>> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private long bufferBytes;
+    /** current memory budget, from the "Clip Memory" setting */
+    private volatile long budgetBytes = DEFAULT_BUFFER_BYTES;
     private volatile long lastRequestAt;
     private final Runnable everyFrame = this::onEveryFrame;
 
@@ -153,7 +160,9 @@ public class FrameRecorder {
         Dimension game = client.getRealDimensions();
         // budget by the aspect of what is actually captured (stretched canvas may differ from the game size)
         Dimension captured = client.isStretchedEnabled() ? client.getStretchedDimensions() : game;
-        int maxWidth = effectiveMaxWidth(config.clipMaxWidth(), fps, captured);
+        long budget = budgetBytes(config.clipMemoryMb());
+        budgetBytes = budget;
+        int maxWidth = effectiveMaxWidth(config.clipMaxWidth(), fps, captured, budget);
         int gen = generation.get();
         inFlight.incrementAndGet();
         lastRequestAt = now;
@@ -191,16 +200,28 @@ public class FrameRecorder {
         return next <= now ? now + interval : next;
     }
 
-    /**
-     * The configured width, lowered when needed so that a full 6 s window at {@code fps} fits in
-     * {@link #MAX_BUFFER_BYTES}; otherwise the byte cap would evict the "before" part of the clip.
-     */
+    /** the "Clip Memory" setting in bytes; an unset or out-of-range value means the default */
+    @VisibleForTesting
+    static long budgetBytes(int configuredMb) {
+        if (configuredMb < MIN_BUFFER_MB) return DEFAULT_BUFFER_BYTES;
+        return Math.min(configuredMb, MAX_BUFFER_MB) * 1024L * 1024L;
+    }
+
     @VisibleForTesting
     static int effectiveMaxWidth(int configured, int fps, @Nullable Dimension game) {
+        return effectiveMaxWidth(configured, fps, game, DEFAULT_BUFFER_BYTES);
+    }
+
+    /**
+     * The configured width, lowered when needed so that a full 6 s window at {@code fps} fits in
+     * {@code budget} bytes; otherwise the byte cap would evict the "before" part of the clip.
+     */
+    @VisibleForTesting
+    static int effectiveMaxWidth(int configured, int fps, @Nullable Dimension game, long budget) {
         int width = Math.max(160, configured);
         // +2: the window is inclusive at both ends, and height rounds up
         long frames = (long) fps * ((BEFORE_MS + AFTER_MS + 1_000) / 1000) + 2;
-        long pixelBudget = MAX_BUFFER_BYTES / (BYTES_PER_PIXEL * frames);
+        long pixelBudget = budget / (BYTES_PER_PIXEL * frames);
         double aspect = game != null && game.width > 0 && game.height > 0 ? (double) game.height / game.width : 9.0 / 16;
         int budgetWidth = (int) Math.sqrt(pixelBudget / aspect);
         return Math.max(160, Math.min(width, budgetWidth));
@@ -309,7 +330,7 @@ public class FrameRecorder {
         while (!buffer.isEmpty() && buffer.peekFirst().getTimestamp() < keepFrom) bufferBytes -= bytes(buffer.pollFirst());
         // hard caps regardless of timestamps, so memory is bounded even with a broken clock or max settings
         int cap = MAX_FPS * (int) ((BEFORE_MS + AFTER_MS + 1_000) / 1000);
-        while (buffer.size() > 1 && (buffer.size() > cap || bufferBytes > MAX_BUFFER_BYTES)) bufferBytes -= bytes(buffer.pollFirst());
+        while (buffer.size() > 1 && (buffer.size() > cap || bufferBytes > budgetBytes)) bufferBytes -= bytes(buffer.pollFirst());
     }
 
     private static long bytes(ClipFrame f) {

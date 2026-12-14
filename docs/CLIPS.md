@@ -15,8 +15,9 @@ covering **4 seconds before** the notification and **1 second after** it. Everyt
 | Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | **off** (opt-in) | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
 | Video Clips | `clipFormat` | MP4 | MP4 via ffmpeg (falls back to GIF when ffmpeg is missing or fails) or GIF. |
 | Video Clips | `ffmpegPath` | blank | Optional path to ffmpeg; blank = PATH, then a winget install. |
-| Video Clips | `clipFps` | 10 | Frames per second recorded (5–30), on a fixed-rate schedule. |
-| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in 96 MB (frames are 24-bit, 3 B/px) (16:9: about 990 px at 10 fps, 700 px at 20 fps, 570 px at 30 fps). |
+| Video Clips | `clipFps` | 10 | Frames per second recorded (5–60), on a fixed-rate schedule. The game draws 50 fps unless the GPU plugin's *Unlock FPS* is on, so a clip never has more than that. GIF tops out at 50 fps (2 cs delays), so a 60 fps recording is thinned to ~30 fps for GIF; MP4 keeps all 60. |
+| Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. It is lowered automatically so that 6 s always fit in *Clip Memory* (frames are 24-bit, 3 B/px) (16:9 at 96 MB: about 980 px at 10 fps, 570 px at 30 fps, 410 px at 60 fps). |
+| Video Clips | `clipMemoryMb` | 96 MB | Memory for the rolling buffer (64–1024 MB). 16:9 at 60 fps: 256 MB ≈ 660 px, 512 MB ≈ 940 px. Must stay well under RuneLite's max heap. |
 
 ## Flow
 
@@ -27,7 +28,7 @@ DrawManager everyFrame ─► FrameRecorder.onEveryFrame
    bank PIN open → clear buffer, skip
    read chat/PM widget bounds (privacy masks)
    requestNextFrameListener ───────────────► toFrame(): downscale, black out masks,
-                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 180 frames, ≤ 96 MB)
+                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 360 frames, ≤ Clip Memory)
    region load (LOADING) → pause, keep history; logout / login screen → clear
    frame size changes (resize, mode switch) → clear (one GIF = one size)
 
@@ -65,6 +66,7 @@ Benchmark on a real 1.5 MP screenshot (`ClipBenchmarkTest`, opt-in with `DINK_CL
 |---|---|---|
 | Camera panning the whole clip (worst case) | 4.1 MB, ~0.24 s | 0.46 MB, ~0.08 s |
 | Static camera, small animation | 0.08 MB, ~0.02 s | 0.07 MB, ~0.06 s |
+| 60 fps camera pan, 301 frames at ~600 px | 4.2 MB after fitting (thinned to ~30 fps), ~2.3 s | 0.28 MB at 60/1 fps, ~0.21 s |
 
 ## Cost when idle
 
@@ -72,7 +74,7 @@ If no clip notifier is enabled, `onEveryFrame` returns after a clock comparison 
 
 While recording, capture is throttled to `clipFps`, and each capture is a full-frame readback on the client thread. With the GPU plugin that means a synchronous `glReadPixels` of the whole canvas, the same thing a Dink screenshot costs, but done `clipFps` times a second. On most PCs this doesn't show; on weak GPUs or at 4K, lower *Clip Frame Rate*. That cost is why clips are **off by default**.
 
-Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 180 frames and 96 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
+Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 360 frames and *Clip Memory* (96 MB by default). At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
 
 If the plugin stops while a clip is pending, the clip completes empty and the notification still goes out with its screenshot.
 

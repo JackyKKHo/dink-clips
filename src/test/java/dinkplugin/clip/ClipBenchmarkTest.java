@@ -48,6 +48,15 @@ class ClipBenchmarkTest {
             still.add(FrameRecorder.toFrame(copy, List.of(), null, 560, i * 100L));
         }
         run("still", still, outDir);
+
+        // 60 fps, 900 px wide (needs ~512 MB Clip Memory): the same camera pan speed, 5 s
+        List<ClipFrame> pan60 = new ArrayList<>();
+        int pan60W = src.getWidth() - 301;
+        for (int i = 0; i <= 300; i++) {
+            BufferedImage crop = src.getSubimage((int) (i * 0.67), 0, pan60W, src.getHeight());
+            pan60.add(FrameRecorder.toFrame(crop, List.of(), null, 900, Math.round(i * 1000.0 / 60)));
+        }
+        run("pan60", pan60, outDir);
     }
 
     private static void run(String name, List<ClipFrame> frames, File outDir) throws Exception {
