@@ -8,7 +8,7 @@ covering **4 seconds before** the notification and **1 second after** it. Everyt
 
 | Where | Key | Default | Meaning |
 |---|---|---|---|
-| Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | on | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
+| Loot / Pet / Collection Log / Death | `lootSendClip`, `petSendClip`, `collectionSendClip`, `deathSendClip` | **off** (opt-in) | Send a clip instead of the screenshot. Only applies when that notifier's **Send Image** is on (and, for loot, the *Screenshot Min Value* is met). |
 | Video Clips | `clipFps` | 10 | Frames per second recorded (5–20). |
 | Video Clips | `clipMaxWidth` | 560 px | Frames are downscaled to this width when they are recorded. |
 
@@ -21,7 +21,9 @@ DrawManager everyFrame ─► FrameRecorder.onEveryFrame
    bank PIN open → clear buffer, skip
    read chat/PM widget bounds (privacy masks)
    requestNextFrameListener ───────────────► toFrame(): downscale, black out masks,
-                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 120 frames)
+                                              15-bit RGB ─► rolling buffer (≤ 6 s, ≤ 120 frames, ≤ 48 MB)
+   region load (LOADING) → pause, keep history; logout / login screen → clear
+   frame size changes (resize, mode switch) → clear (one GIF = one size)
 
 Notifier fires → BaseNotifier.createMessage(sendImage, sendClip, body)
   → DiscordMessageHandler: grab a normal screenshot now (fallback),
@@ -54,7 +56,11 @@ Benchmark on a real 1.5 MP screenshot (`ClipBenchmarkTest`, opt-in with `DINK_CL
 
 If no clip notifier is enabled, `onEveryFrame` returns after a clock comparison and a few config reads, at most `clipFps` times a second. Frames are only requested while a clip is wanted.
 
-While recording, capture is throttled to `clipFps`. Downscaling happens off the client thread, at most 2 frames are in flight (extra frames are skipped, never queued), and the buffer is capped at 120 small frames (about 21 MB at 560×315).
+While recording, capture is throttled to `clipFps`, and each capture is a full-frame readback on the client thread. With the GPU plugin that means a synchronous `glReadPixels` of the whole canvas, the same thing a Dink screenshot costs, but done `clipFps` times a second. On most PCs this doesn't show; on weak GPUs or at 4K, lower *Clip Frame Rate*. That cost is why clips are **off by default**.
+
+Downscaling happens off the client thread. At most 2 frames are in flight: extra frames are skipped, never queued, and a request whose callback never arrives is forgotten after 1 s. The buffer is capped at 120 frames and 48 MB. At the defaults (560×315, 10 fps), the 6 s window holds 60 frames, about 21 MB.
+
+If the plugin stops while a clip is pending, the clip completes empty and the notification still goes out with its screenshot.
 
 ## Files
 

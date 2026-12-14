@@ -346,7 +346,8 @@ public class DiscordMessageHandler {
         }
 
         if (config.discordRichEmbeds()) {
-            builder.embeds(computeEmbeds(mBody, sendImage, imageExtension, config));
+            // use the enriched state (e.g. clan name) so the embed's attachment name matches the uploaded file name
+            builder.embeds(computeEmbeds(builder.build(), sendImage, imageExtension, config));
         } else {
             var prefix = mBody.isSeasonalWorld() ? "[Seasonal] " : "";
             builder.computedDiscordContent(prefix + mBody.getText().evaluate(false));
@@ -422,7 +423,8 @@ public class DiscordMessageHandler {
             .replacementBoundary("%")
             .replacement("%USERNAME%", Replacements.ofText(mBody.getPlayerName()))
             .replacement("%TYPE%", Replacements.ofText(mBody.getType().getTitle()))
-            .replacement("%CLAN%", Replacements.ofText(mBody.getClanName()))
+            // clan name may be null here (embeds are computed before enrichment applies it); upstream NPE'd
+            .replacement("%CLAN%", Replacements.ofText(StringUtils.defaultString(mBody.getClanName())))
             .build()
             .evaluate(false);
 

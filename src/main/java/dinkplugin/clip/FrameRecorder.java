@@ -50,6 +50,10 @@ public class FrameRecorder {
     public static final long AFTER_MS = 1_000;
     /** frames that are still queued for downscaling; above this, new frames are skipped */
     private static final int MAX_IN_FLIGHT = 2;
+    /** a frame request older than this never got its callback (e.g. failed GPU readback): forget it */
+    private static final long IN_FLIGHT_STALE_MS = 1_000;
+    /** memory budget for buffered frames (15-bit pixels, 2 bytes each) */
+    static final long MAX_BUFFER_BYTES = 48L * 1024 * 1024;
 
     private final Client client;
     private final DrawManager drawManager;
@@ -57,6 +61,9 @@ public class FrameRecorder {
 
     private final Deque<ClipFrame> buffer = new ArrayDeque<>();
     private final AtomicInteger inFlight = new AtomicInteger();
+    private final java.util.Set<CompletableFuture<byte[]>> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private long bufferBytes;
+    private volatile long lastRequestAt;
     private final Runnable everyFrame = this::onEveryFrame;
 
     private ScheduledExecutorService worker;
@@ -74,6 +81,7 @@ public class FrameRecorder {
     /** Called from plugin start-up. Recording itself only happens while {@link #wanted()} is true. */
     public synchronized void start() {
         if (running) return;
+        inFlight.set(0);
         worker = Executors.newSingleThreadScheduledExecutor(daemon("dink-clip-capture"));
         encoder = Executors.newSingleThreadExecutor(daemon("dink-clip-encode"));
         running = true;
@@ -87,6 +95,9 @@ public class FrameRecorder {
         worker.shutdownNow();
         encoder.shutdownNow();
         clear();
+        // never leave a notification waiting forever: callers fall back to a screenshot on null
+        for (CompletableFuture<byte[]> f : pending) f.complete(null);
+        pending.clear();
     }
 
     /** @return whether any notifier currently asks for clips (so recording costs nothing otherwise) */
@@ -104,7 +115,9 @@ public class FrameRecorder {
         if (now < nextCaptureAt) return;
         nextCaptureAt = now + 1000L / Math.max(1, Math.min(config.clipFps(), 20));
 
-        if (client.getGameState() != GameState.LOGGED_IN || !wanted()) {
+        GameState state = client.getGameState();
+        if (state == GameState.LOADING) return; // region load / teleport: pause, keep history
+        if (state != GameState.LOGGED_IN || !wanted()) {
             clear();
             return;
         }
@@ -113,12 +126,16 @@ public class FrameRecorder {
             clear();
             return;
         }
-        if (inFlight.get() >= MAX_IN_FLIGHT) return; // worker is behind: skip rather than queue memory
+        if (inFlight.get() >= MAX_IN_FLIGHT) {
+            if (now - lastRequestAt < IN_FLIGHT_STALE_MS) return; // worker is behind: skip rather than queue memory
+            inFlight.set(0); // callbacks were dropped (DrawManager discards listeners when a readback fails)
+        }
 
         List<Rectangle> masks = privacyMasks();
         Dimension game = client.getRealDimensions();
         int maxWidth = Math.max(160, config.clipMaxWidth());
         inFlight.incrementAndGet();
+        lastRequestAt = now;
         drawManager.requestNextFrameListener(image -> {
             ScheduledExecutorService w = worker;
             if (w == null || w.isShutdown()) {
@@ -154,6 +171,8 @@ public class FrameRecorder {
             return result;
         }
         long trigger = now();
+        pending.add(result);
+        result.whenComplete((v, e) -> pending.remove(result));
         try {
             // wait for the "after" frames, plus slack for frames still being downscaled
             w.schedule(() -> {
@@ -162,14 +181,18 @@ public class FrameRecorder {
                     result.complete(null);
                     return;
                 }
-                encoder.execute(() -> {
-                    try {
-                        result.complete(ClipFitter.fit(frames, maxBytes));
-                    } catch (Throwable e) {
-                        log.warn("Failed to encode clip", e);
-                        result.complete(null);
-                    }
-                });
+                try {
+                    encoder.execute(() -> {
+                        try {
+                            result.complete(ClipFitter.fit(frames, maxBytes));
+                        } catch (Throwable e) {
+                            log.warn("Failed to encode clip", e);
+                            result.complete(null);
+                        }
+                    });
+                } catch (Exception e) {
+                    result.complete(null); // encoder shut down
+                }
             }, AFTER_MS + 150, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             result.complete(null);
@@ -180,12 +203,21 @@ public class FrameRecorder {
     @VisibleForTesting
     synchronized void add(ClipFrame frame) {
         if (!running) return;
+        ClipFrame last = buffer.peekLast();
+        if (last != null && (last.getWidth() != frame.getWidth() || last.getHeight() != frame.getHeight())) {
+            clear(); // window resized / mode changed: older frames can't share a GIF with the new ones
+        }
         buffer.addLast(frame);
+        bufferBytes += bytes(frame);
         long keepFrom = frame.getTimestamp() - (BEFORE_MS + AFTER_MS + 1_000);
-        while (!buffer.isEmpty() && buffer.peekFirst().getTimestamp() < keepFrom) buffer.pollFirst();
-        // hard cap regardless of timestamps, so memory is bounded even with a broken clock
+        while (!buffer.isEmpty() && buffer.peekFirst().getTimestamp() < keepFrom) bufferBytes -= bytes(buffer.pollFirst());
+        // hard caps regardless of timestamps, so memory is bounded even with a broken clock or max settings
         int cap = 20 * (int) ((BEFORE_MS + AFTER_MS + 1_000) / 1000);
-        while (buffer.size() > cap) buffer.pollFirst();
+        while (buffer.size() > 1 && (buffer.size() > cap || bufferBytes > MAX_BUFFER_BYTES)) bufferBytes -= bytes(buffer.pollFirst());
+    }
+
+    private static long bytes(ClipFrame f) {
+        return 2L * f.getPixels().length;
     }
 
     @VisibleForTesting
@@ -204,6 +236,17 @@ public class FrameRecorder {
 
     private synchronized void clear() {
         buffer.clear();
+        bufferBytes = 0;
+    }
+
+    @VisibleForTesting
+    synchronized long bufferBytes() {
+        return bufferBytes;
+    }
+
+    @VisibleForTesting
+    int pendingCaptures() {
+        return pending.size();
     }
 
     private boolean isVisible(int componentId) {

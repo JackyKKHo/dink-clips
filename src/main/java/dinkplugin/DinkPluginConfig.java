@@ -865,7 +865,7 @@ public interface DinkPluginConfig extends Config {
         section = collectionSection
     )
     default boolean collectionSendClip() {
-        return true;
+        return false;
     }
 
     @ConfigItem(
@@ -928,7 +928,7 @@ public interface DinkPluginConfig extends Config {
         section = petSection
     )
     default boolean petSendClip() {
-        return true;
+        return false;
     }
 
     @ConfigItem(
@@ -1115,7 +1115,7 @@ public interface DinkPluginConfig extends Config {
         section = lootSection
     )
     default boolean lootSendClip() {
-        return true;
+        return false;
     }
 
     @ConfigItem(
@@ -1311,7 +1311,7 @@ public interface DinkPluginConfig extends Config {
         section = deathSection
     )
     default boolean deathSendClip() {
-        return true;
+        return false;
     }
 
     @ConfigItem(

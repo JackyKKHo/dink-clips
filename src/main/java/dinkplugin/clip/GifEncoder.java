@@ -29,13 +29,15 @@ public final class GifEncoder {
     }
 
     /**
-     * @param frames frames in capture order; all must share the first frame's dimensions (others are skipped)
+     * @param frames frames in capture order; all should share the <i>last</i> frame's dimensions (the trigger
+     *               moment). Frames of another size are skipped
      * @return the encoded GIF bytes
      * @throws IllegalArgumentException if {@code frames} is empty
      */
     public static byte[] encode(@NotNull List<ClipFrame> frames) {
         if (frames.isEmpty()) throw new IllegalArgumentException("no frames");
-        int w = frames.get(0).getWidth(), h = frames.get(0).getHeight();
+        ClipFrame ref = frames.get(frames.size() - 1);
+        int w = ref.getWidth(), h = ref.getHeight();
         List<ClipFrame> usable = new ArrayList<>(frames.size());
         for (ClipFrame f : frames) {
             if (f.getWidth() == w && f.getHeight() == h) usable.add(f);
@@ -49,7 +51,7 @@ public final class GifEncoder {
 
         int[] delays = delays(usable);
         byte[] prev = null;
-        int pendingDelay = 0;
+        long pendingDelay = 0;
         for (int i = 0; i < usable.size(); i++) {
             short[] px = usable.get(i).getPixels();
             byte[] idx = new byte[w * h];
@@ -79,11 +81,8 @@ public final class GifEncoder {
                 pendingDelay += delays[i];
                 continue;
             }
-            if (pendingDelay > 0) {
-                // a frame with only a delay: 1x1 transparent pixel, keeps timing exact
-                writeFrame(out, new byte[] {(byte) TRANSPARENT}, 1, 0, 0, 1, 1, pendingDelay, true);
-                pendingDelay = 0;
-            }
+            writeDelay(out, pendingDelay);
+            pendingDelay = 0;
 
             int bw = maxX - minX + 1, bh = maxY - minY + 1;
             byte[] box = new byte[bw * bh];
@@ -97,11 +96,21 @@ public final class GifEncoder {
             writeFrame(out, box, bw, minX, minY, bw, bh, delays[i], true);
             prev = idx;
         }
-        if (pendingDelay > 0) {
-            writeFrame(out, new byte[] {(byte) TRANSPARENT}, 1, 0, 0, 1, 1, pendingDelay, true);
-        }
+        writeDelay(out, pendingDelay);
         out.write(0x3B); // trailer
         return out.toByteArray();
+    }
+
+    /**
+     * Extends the previous frame by {@code cs} centiseconds using 1x1 fully transparent frames,
+     * split so that no single delay exceeds the 16-bit field.
+     */
+    private static void writeDelay(ByteArrayOutputStream out, long cs) {
+        while (cs > 0) {
+            int chunk = (int) Math.min(cs, 0xFFFF);
+            writeFrame(out, new byte[] {(byte) TRANSPARENT}, 1, 0, 0, 1, 1, chunk, true);
+            cs -= chunk;
+        }
     }
 
     /** Per-frame delays in centiseconds, from timestamps, carrying rounding error forward. */
