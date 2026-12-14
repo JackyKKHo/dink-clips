@@ -76,7 +76,8 @@ public class FrameRecorder {
     private ScheduledExecutorService worker;
     private ExecutorService encoder;
     private volatile boolean running;
-    private long nextCaptureAt;
+    /** next capture deadline, in microseconds of {@link System#nanoTime()} */
+    private long nextCaptureAtMicros;
 
     @Inject
     public FrameRecorder(Client client, DrawManager drawManager, DinkPluginConfig config) {
@@ -120,10 +121,11 @@ public class FrameRecorder {
     @VisibleForTesting
     void onEveryFrame() {
         if (!running) return;
-        long now = now();
-        if (now < nextCaptureAt) return;
+        long nowMicros = System.nanoTime() / 1_000L;
+        if (nowMicros < nextCaptureAtMicros) return;
         int fps = Math.max(1, Math.min(config.clipFps(), MAX_FPS));
-        nextCaptureAt = now + 1000L / fps;
+        nextCaptureAtMicros = nextDeadline(nextCaptureAtMicros, nowMicros, 1_000_000L / fps);
+        long now = nowMicros / 1_000L;
 
         GameState state = client.getGameState();
         if (state == GameState.LOADING) return; // region load / teleport: pause, keep history
@@ -172,6 +174,18 @@ public class FrameRecorder {
                 queued.decrementAndGet();
             }
         });
+    }
+
+    /**
+     * Fixed-rate schedule: the next deadline is one interval after the previous <i>deadline</i>, not after
+     * "now", so the capture rate matches {@code clipFps} on average even though game frames (every ~20 ms)
+     * rarely land exactly on a deadline. After a pause (loading, fps change, a stall) it re-syncs instead of
+     * bursting to catch up.
+     */
+    @VisibleForTesting
+    static long nextDeadline(long previousDeadline, long now, long interval) {
+        long next = previousDeadline + interval;
+        return next <= now ? now + interval : next;
     }
 
     /**

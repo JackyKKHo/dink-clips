@@ -139,4 +139,33 @@ class FrameRecorderTest {
         FrameRecorder.addTextBounds(masks, layer, 0);
         assertEquals(List.of(new Rectangle(5, 280, 120, 14)), masks);
     }
+    /** Simulates a 50 fps client for 10 s and counts captures: the rate must match the setting. */
+    private static int capturesIn10s(int clipFps, long gameFrameMicros) {
+        long interval = 1_000_000L / clipFps, deadline = 0;
+        int captures = 0;
+        for (long now = 0; now < 10_000_000L; now += gameFrameMicros) {
+            if (now < deadline) continue;
+            deadline = FrameRecorder.nextDeadline(deadline, now, interval);
+            captures++;
+        }
+        return captures;
+    }
+
+    @Test
+    void captureRateMatchesTheSettingOnA50FpsClient() {
+        for (int fps : new int[] {5, 10, 15, 20, 25, 30}) {
+            assertEquals(fps * 10, capturesIn10s(fps, 20_000), 2, fps + " fps");
+        }
+        // uneven game frame times (e.g. 48 fps) still average out
+        assertEquals(300, capturesIn10s(30, 20_833), 3);
+    }
+
+    @Test
+    void scheduleResyncsAfterAPauseInsteadOfBursting() {
+        long interval = 33_333;
+        // a 2 s pause (region load): the next deadline is one interval from now, not a backlog
+        assertEquals(2_000_000 + interval, FrameRecorder.nextDeadline(0, 2_000_000, interval));
+        // normal case: one interval after the previous deadline, even if this frame was late
+        assertEquals(66_666, FrameRecorder.nextDeadline(33_333, 40_000, interval));
+    }
 }

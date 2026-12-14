@@ -30,6 +30,6 @@ The benchmark prints the GIF size and encode time, and writes `build/clip-bench/
 | 6 | Log in and trigger loot within 1 s | Screenshot fallback (no history yet). |
 | 7 | Resize the window and use stretched mode, then trigger | The clip still looks right and the chat mask is still in the right place. |
 | 8 | Turn off all four *Send 5s Clip* options | No CPU change versus upstream; nothing recorded. |
-| 9 | *Clip Frame Rate* 20, *Clip Max Width* 1280, pan the camera, trigger | It still arrives, shrunk if it had to be, and is never rejected by Discord. |
+| 9 | *Clip Frame Rate* 30, *Clip Max Width* 1280, pan the camera, trigger | It still arrives, shrunk if it had to be, and is never rejected by Discord. |
 
 If something fails, the client log (`~/.runelite/logs/client.log`) has lines from `dinkplugin.clip`.
