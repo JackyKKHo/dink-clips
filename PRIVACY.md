@@ -33,6 +33,12 @@ Anything else on screen, such as overlays, your inventory, or other players' nam
 
 MP4 clips are encoded by **ffmpeg running on your own PC**. Nothing is sent to ffmpeg's authors or anyone else.
 
+## Sound (Clip Audio, off by default)
+
+With *Clip Audio* on, MP4 clips include sound. Only **RuneLite's own sound** is recorded: game sounds and music, at your in-game volume. A small helper bundled with the plugin (`dink-loopback.exe`, source in `tools/loopback/Loopback.cs`) uses Windows' per-process loopback capture on the RuneLite process, so **your microphone, Discord voice chat, music players, browsers and every other program are never captured**.
+
+The last 8 seconds of sound are kept in memory only. When a clip is made, the clip's 5 seconds are written to a temporary file for under a second so ffmpeg can add them, then deleted. The helper runs only while clips with sound are wanted (logged in, a clip notifier on, Clip Audio on, MP4 format) and stops when you log out or turn the setting or the plugin off. It is copied to `.runelite/dink-clips/` so Windows can run it.
+
 ## Third parties
 
 Discord, or whichever server your webhook points to, receives the GIF and handles it under its own privacy policy.

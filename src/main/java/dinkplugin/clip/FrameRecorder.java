@@ -70,6 +70,8 @@ public class FrameRecorder {
     private final DinkPluginConfig config;
 
     private final Deque<ClipFrame> buffer = new ArrayDeque<>();
+    /** RuneLite's own sound, only while "Clip Audio" is on (MP4 clips) */
+    private final AudioRecorder audio = new AudioRecorder();
     /** frames requested from DrawManager whose callback has not arrived yet */
     private final AtomicInteger inFlight = new AtomicInteger();
     /** frames handed to the capture worker and not yet processed (these hold full-size images) */
@@ -114,6 +116,7 @@ public class FrameRecorder {
         drawManager.unregisterEveryFrameListener(everyFrame);
         worker.shutdownNow();
         encoder.shutdownNow();
+        audio.setWanted(false);
         clear();
         // never leave a notification waiting forever: callers fall back to a screenshot on null
         for (CompletableFuture<?> f : pending) f.complete(null);
@@ -141,8 +144,10 @@ public class FrameRecorder {
         if (state == GameState.LOADING) return; // region load / teleport: pause, keep history
         if (state != GameState.LOGGED_IN || !wanted()) {
             clear();
+            audio.setWanted(false);
             return;
         }
+        audio.setWanted(config.clipAudio() && config.clipFormat() == ClipFormat.MP4);
         if (isVisible(InterfaceID.BankpinKeypad.UNIVERSE)) {
             // never keep any frame of the PIN screen, nor what led up to it
             clear();
@@ -245,13 +250,14 @@ public class FrameRecorder {
     public CompletableFuture<Clip> captureClip(int maxBytes) {
         ClipFormat format = config.clipFormat();
         String ffmpegPath = config.ffmpegPath();
+        Mp4Encoder.AudioSource sound = config.clipAudio() ? audio::pcm : null;
         return capture(frames -> {
             if (format == ClipFormat.MP4) {
                 File ffmpeg = ffmpeg(ffmpegPath);
                 if (ffmpeg == null) {
                     log.debug("ffmpeg not found; sending a GIF clip");
                 } else {
-                    byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, maxBytes);
+                    byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, maxBytes, sound);
                     if (mp4 != null) return Clip.mp4(mp4);
                 }
             }

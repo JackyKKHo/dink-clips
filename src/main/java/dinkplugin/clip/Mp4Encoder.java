@@ -37,6 +37,21 @@ public final class Mp4Encoder {
     /** @return the MP4 bytes no larger than {@code maxBytes}, or {@code null} if ffmpeg failed or nothing fit */
     @Nullable
     public static byte[] encode(File ffmpeg, List<ClipFrame> frames, int maxBytes) {
+        return encode(ffmpeg, frames, maxBytes, null);
+    }
+
+    /** Source of the clip's sound: 48 kHz stereo s16le PCM for a time range, or null for none. */
+    public interface AudioSource {
+        @Nullable
+        byte[] pcm(long fromMs, long durationMs);
+    }
+
+    /**
+     * @param audio when non-null, the clip gets an AAC sound track for exactly the video's time range
+     * @return the MP4 bytes no larger than {@code maxBytes}, or {@code null} if ffmpeg failed or nothing fit
+     */
+    @Nullable
+    public static byte[] encode(File ffmpeg, List<ClipFrame> frames, int maxBytes, @Nullable AudioSource audio) {
         if (frames.size() < 2) return null;
         ClipFrame ref = frames.get(frames.size() - 1);
         List<ClipFrame> usable = new ArrayList<>(frames.size());
@@ -48,13 +63,32 @@ public final class Mp4Encoder {
         List<ClipFrame> timed = resample(usable, interval);
         String fps = String.format(Locale.ROOT, "%.3f", 1000.0 / interval);
 
-        for (int[] attempt : ATTEMPTS) {
-            byte[] out = run(ffmpeg, timed, fps, attempt[0], attempt[1]);
-            if (out == null) return null; // ffmpeg itself failed: don't retry, fall back to GIF
-            if (out.length <= maxBytes) return out;
-            log.debug("MP4 clip {} bytes > {} at crf {}, retrying smaller", out.length, maxBytes, attempt[0]);
+        Path sound = null;
+        try {
+            byte[] pcm = audio != null ? audio.pcm(timed.get(0).getTimestamp(), Math.round(timed.size() * interval)) : null;
+            if (pcm != null) {
+                sound = Files.createTempFile("dink-clip-", ".pcm");
+                Files.write(sound, pcm);
+            }
+            for (int[] attempt : ATTEMPTS) {
+                byte[] out = run(ffmpeg, timed, fps, attempt[0], attempt[1], sound);
+                if (out == null) return null; // ffmpeg itself failed: don't retry, fall back to GIF
+                if (out.length <= maxBytes) return out;
+                log.debug("MP4 clip {} bytes > {} at crf {}, retrying smaller", out.length, maxBytes, attempt[0]);
+            }
+            return null;
+        } catch (IOException e) {
+            log.warn("Could not write the clip's sound; encoding without it", e);
+            return audio == null ? null : encode(ffmpeg, frames, maxBytes, null);
+        } finally {
+            if (sound != null) {
+                try {
+                    Files.deleteIfExists(sound);
+                } catch (IOException e) {
+                    log.warn("Could not delete temporary clip sound {}", sound, e);
+                }
+            }
         }
-        return null;
     }
 
     /** the capture interval: median gap between frames (robust to a loading pause inside the window) */
@@ -114,7 +148,7 @@ public final class Mp4Encoder {
     }
 
     @Nullable
-    private static byte[] run(File ffmpeg, List<ClipFrame> frames, String fps, int crf, int scalePercent) {
+    private static byte[] run(File ffmpeg, List<ClipFrame> frames, String fps, int crf, int scalePercent, @Nullable Path sound) {
         int w = frames.get(0).getWidth(), h = frames.get(0).getHeight();
         Path tmp = null;
         Process p = null;
@@ -123,11 +157,18 @@ public final class Mp4Encoder {
             String filter = scalePercent < 100
                 ? String.format(Locale.ROOT, "scale=trunc(iw*%d/200)*2:trunc(ih*%d/200)*2", scalePercent, scalePercent)
                 : "pad=ceil(iw/2)*2:ceil(ih/2)*2"; // yuv420p needs even dimensions
-            List<String> cmd = Arrays.asList(
+            List<String> cmd = new ArrayList<>(Arrays.asList(
                 ffmpeg.getAbsolutePath(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", w + "x" + h, "-framerate", fps, "-i", "pipe:0",
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", w + "x" + h, "-framerate", fps, "-i", "pipe:0"));
+            if (sound != null) {
+                cmd.addAll(Arrays.asList("-f", "s16le", "-ar", String.valueOf(AudioRecorder.RATE), "-ac", "2",
+                    "-i", sound.toString(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "128k"));
+            } else {
+                cmd.add("-an");
+            }
+            cmd.addAll(Arrays.asList(
                 "-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", String.valueOf(crf),
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", tmp.toString());
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp.toString()));
             ProcessBuilder pb = new ProcessBuilder(cmd)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);

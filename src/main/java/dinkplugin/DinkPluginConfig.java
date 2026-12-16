@@ -2503,4 +2503,18 @@ public interface DinkPluginConfig extends Config {
     default boolean clipInsideEmbed() {
         return true;
     }
+
+    @ConfigItem(
+        keyName = "clipAudio",
+        name = "Clip Audio",
+        description = "Add sound to MP4 clips. Only RuneLite's own sound is recorded (game sounds and music,<br/>" +
+            "at your in-game volume); Discord voice, music players and other programs are never captured.<br/>" +
+            "Windows 10 (2004) or newer: uses a small helper program bundled with this plugin.<br/>" +
+            "The last 8 seconds are kept in memory only. GIF clips never have sound.",
+        position = 6,
+        section = clipSection
+    )
+    default boolean clipAudio() {
+        return false;
+    }
 }

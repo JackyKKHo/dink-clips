@@ -115,4 +115,41 @@ class Mp4EncoderTest {
         assertEquals(1000.0 / 60, interval, 0.05);
         assertEquals(301, Mp4Encoder.resample(frames, interval).size(), "no frames dropped or doubled");
     }
+
+    @Test
+    void soundTrackIsMuxedForTheVideosTimeRange() {
+        java.io.File ffmpeg = Mp4Encoder.locate(null);
+        org.junit.jupiter.api.Assumptions.assumeTrue(ffmpeg != null, "ffmpeg not installed");
+        List<ClipFrame> frames = new ArrayList<>();
+        for (int i = 0; i <= 30; i++) frames.add(ClipFrame.ofRgb(64, 48, new byte[64 * 48 * 3], 10_000 + i * 100L));
+        long[] asked = new long[2];
+        byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, 8_000_000, (from, duration) -> {
+            asked[0] = from;
+            asked[1] = duration;
+            byte[] pcm = new byte[(int) (duration * 192)];
+            for (int i = 0; i + 1 < pcm.length; i += 2) {
+                short v = (short) (8000 * Math.sin(i / 4 * 2 * Math.PI * 440 / 48000.0));
+                pcm[i] = (byte) v;
+                pcm[i + 1] = (byte) (v >> 8);
+            }
+            return pcm;
+        });
+        assertNotNull(mp4);
+        assertEquals(10_000, asked[0], "audio starts at the first frame");
+        assertEquals(3_100, asked[1], "and lasts as long as the video (31 frames at 10 fps)");
+        String head = new String(mp4, java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTrue(head.contains("mp4a"), "AAC track present");
+        assertTrue(head.contains("avc1"), "H.264 track present");
+    }
+
+    @Test
+    void noSoundAvailableMeansAVideoOnlyClip() {
+        java.io.File ffmpeg = Mp4Encoder.locate(null);
+        org.junit.jupiter.api.Assumptions.assumeTrue(ffmpeg != null, "ffmpeg not installed");
+        List<ClipFrame> frames = new ArrayList<>();
+        for (int i = 0; i <= 10; i++) frames.add(ClipFrame.ofRgb(64, 48, new byte[64 * 48 * 3], i * 100L));
+        byte[] mp4 = Mp4Encoder.encode(ffmpeg, frames, 8_000_000, (from, duration) -> null);
+        assertNotNull(mp4);
+        assertFalse(new String(mp4, java.nio.charset.StandardCharsets.ISO_8859_1).contains("mp4a"));
+    }
 }
