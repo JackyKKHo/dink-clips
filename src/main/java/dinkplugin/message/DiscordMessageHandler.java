@@ -3,6 +3,7 @@ package dinkplugin.message;
 import com.google.gson.Gson;
 import dinkplugin.DinkPlugin;
 import dinkplugin.DinkPluginConfig;
+import dinkplugin.clip.FrameRecorder;
 import dinkplugin.domain.PlayerLookupService;
 import dinkplugin.domain.SeasonalPolicy;
 import dinkplugin.message.templating.Replacements;
@@ -82,8 +83,16 @@ public class DiscordMessageHandler {
     private final DinkPluginConfig config;
     private final ScheduledExecutorService executor;
     private final ClientThread clientThread;
+    private static final int CLIP_FALLBACK_TIMEOUT_SECONDS = 5;
+
     private final DiscordService discordService;
     private final ImageCapture imageCapture;
+
+    /** field-injected so existing callers of the constructor (tests) keep working; null means no clips */
+    @Inject
+    @Nullable
+    @VisibleForTesting
+    FrameRecorder frameRecorder;
 
     @Inject
     @VisibleForTesting
@@ -135,6 +144,19 @@ public class DiscordMessageHandler {
     }
 
     public void createMessage(String webhookUrl, boolean sendImage, @NonNull NotificationBody<?> inputBody) {
+        // private delegate (not the public overload) so mockito spies in tests see exactly one call
+        this.doCreateMessage(webhookUrl, sendImage, false, inputBody);
+    }
+
+    /**
+     * @param sendClip when {@code sendImage} is also true, attach a 5 second animated GIF instead of a screenshot.
+     *                 A screenshot is still grabbed at the moment of the notification and used if the clip fails.
+     */
+    public void createMessage(String webhookUrl, boolean sendImage, boolean sendClip, @NonNull NotificationBody<?> inputBody) {
+        this.doCreateMessage(webhookUrl, sendImage, sendClip, inputBody);
+    }
+
+    private void doCreateMessage(String webhookUrl, boolean sendImage, boolean sendClip, @NonNull NotificationBody<?> inputBody) {
         if (StringUtils.isBlank(webhookUrl)) return;
 
         Collection<HttpUrl> urlList = Arrays.stream(StringUtils.split(webhookUrl, '\n'))
@@ -145,8 +167,32 @@ public class DiscordMessageHandler {
             .collect(Collectors.toList());
         if (urlList.isEmpty()) return;
 
-        NotificationBody<?> mBody = enrichBody(inputBody, sendImage);
-        if (sendImage) {
+        FrameRecorder recorder = frameRecorder;
+        boolean clip = sendImage && sendClip && recorder != null && mBodyAllowsClip(inputBody) && recorder.canCapture();
+        NotificationBody<?> mBody = enrichBody(inputBody, sendImage, clip ? "gif" : "png");
+        if (clip) {
+            // grab the fallback screenshot now, at the moment of the notification
+            CompletableFuture<Image> fallbackFrame = new CompletableFuture<>();
+            fallbackFrame.completeOnTimeout(null, CLIP_FALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS); // the frame callback may never come
+            Utils.captureScreenshot(client, clientThread, drawManager, imageCapture, executor, config, fallbackFrame::complete);
+            recorder.captureGif(Embed.MAX_IMAGE_SIZE).thenAccept(gif -> {
+                if (gif != null) {
+                    sendToMultiple(urlList, mBody, RequestBody.create(MediaType.parse("image/gif"), gif));
+                    return;
+                }
+                log.debug("Clip unavailable for {}; sending a screenshot instead", mBody.getType());
+                processScreenshot(fallbackFrame, config.screenshotScale() / 100.0)
+                    .thenApply(image -> RequestBody.create(MediaType.parse("image/" + image.getKey()), image.getValue()))
+                    .exceptionally(e -> {
+                        log.warn("There was an error creating bytes from captured image", e);
+                        return null;
+                    })
+                    .thenAccept(image -> {
+                        String name = image != null ? computeScreenshotName(config.screenshotFilenameTemplate(), mBody, "png") : null;
+                        sendToMultiple(urlList, withImageName(mBody, name), image);
+                    });
+            });
+        } else if (sendImage) {
             // optionally hide chat for privacy in screenshot
             captureScreenshot(config.screenshotScale() / 100.0, mBody.getScreenshotOverride())
                 .thenApply(image ->
@@ -247,7 +293,7 @@ public class DiscordMessageHandler {
         });
     }
 
-    private NotificationBody<?> enrichBody(NotificationBody<?> mBody, boolean sendImage) {
+    private NotificationBody<?> enrichBody(NotificationBody<?> mBody, boolean sendImage, String imageExtension) {
         if (mBody.getPlayerName() == null) {
             mBody = mBody.withPlayerName(Utils.getPlayerName(client));
         }
@@ -305,7 +351,7 @@ public class DiscordMessageHandler {
         }
 
         if (config.discordRichEmbeds()) {
-            builder.embeds(computeEmbeds(mBody, sendImage, config));
+            builder.embeds(computeEmbeds(mBody, sendImage, imageExtension, config));
         } else {
             var prefix = mBody.isSeasonalWorld() ? "[Seasonal] " : "";
             builder.computedDiscordContent(prefix + mBody.getText().evaluate(false));
@@ -348,7 +394,8 @@ public class DiscordMessageHandler {
         String payload = gson.toJson(mBody);
 
         if (image != null) {
-            String screenshotFileName = computeScreenshotName(config.screenshotFilenameTemplate(), mBody);
+            String extension = MediaType.parse("image/gif").equals(image.contentType()) ? "gif" : "png";
+            String screenshotFileName = computeScreenshotName(config.screenshotFilenameTemplate(), mBody, extension);
             return new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", payload)
@@ -357,6 +404,16 @@ public class DiscordMessageHandler {
         }
 
         return RequestBody.create(JSON, payload);
+    }
+
+    /**
+     * Dink's screenshot file name, with the extension swapped to {@code extension}.
+     * Note: a png name is kept even when the bytes end up as jpeg (Discord sniffs the content).
+     */
+    @VisibleForTesting
+    static String computeScreenshotName(String template, NotificationBody<?> mBody, String extension) {
+        String name = computeScreenshotName(template, mBody);
+        return "png".equals(extension) ? name : StringUtils.removeEnd(name, ".png") + "." + extension;
     }
 
     private static String computeScreenshotName(String template, NotificationBody<?> mBody) {
@@ -400,6 +457,10 @@ public class DiscordMessageHandler {
         } else {
             Utils.captureScreenshot(client, clientThread, drawManager, imageCapture, executor, config, future::complete);
         }
+        return processScreenshot(future, scalePercent);
+    }
+
+    private CompletableFuture<Map.Entry<String, byte[]>> processScreenshot(CompletableFuture<Image> future, double scalePercent) {
         return future.thenApplyAsync(ImageUtil::bufferedImageFromImage, executor)
             .thenApply(input -> Utils.rescale(input, scalePercent))
             .thenApply(image -> {
@@ -430,7 +491,21 @@ public class DiscordMessageHandler {
             });
     }
 
-    private static List<Embed> computeEmbeds(@NotNull NotificationBody<?> body, boolean screenshot, DinkPluginConfig config) {
+    /** notifications that bring their own image (e.g. trade screenshots) keep it */
+    private static boolean mBodyAllowsClip(NotificationBody<?> body) {
+        return body.getScreenshotOverride() == null;
+    }
+
+    /** Points the main embed's image at {@code fileName}, or removes it when null (used when a clip can't be sent). */
+    private static NotificationBody<?> withImageName(NotificationBody<?> body, @Nullable String fileName) {
+        List<Embed> embeds = body.getEmbeds();
+        if (embeds == null || embeds.isEmpty() || embeds.get(0).getImage() == null) return body;
+        List<Embed> copy = new ArrayList<>(embeds);
+        copy.set(0, copy.get(0).toBuilder().image(fileName != null ? new Embed.UrlEmbed("attachment://" + fileName) : null).build());
+        return body.withEmbeds(copy);
+    }
+
+    private static List<Embed> computeEmbeds(@NotNull NotificationBody<?> body, boolean screenshot, String imageExtension, DinkPluginConfig config) {
         NotificationType type = body.getType();
         NotificationData extra = body.getExtra();
         String footerText = body.getCustomFooter() != null ? body.getCustomFooter() : config.embedFooterText();
@@ -458,7 +533,7 @@ public class DiscordMessageHandler {
                 .color(config.embedColor())
                 .title(Utils.truncate(body.isSeasonalWorld() ? "[Seasonal] " + title : title, Embed.MAX_TITLE_LENGTH))
                 .description(Utils.truncate(body.getText().evaluate(config.discordRichEmbeds()), Embed.MAX_DESCRIPTION_LENGTH))
-                .image(screenshot ? new Embed.UrlEmbed("attachment://" + computeScreenshotName(config.screenshotFilenameTemplate(), body)) : null)
+                .image(screenshot ? new Embed.UrlEmbed("attachment://" + computeScreenshotName(config.screenshotFilenameTemplate(), body, imageExtension)) : null)
                 .thumbnail(new Embed.UrlEmbed(thumbnail))
                 .fields(extra != null ? extra.getFields() : Collections.emptyList())
                 .footer(footer)

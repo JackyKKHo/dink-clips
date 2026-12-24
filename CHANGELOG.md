@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Major: Add optional 5-second GIF clips for loot, pet, collection log, and death notifications.
 - Minor: Add rarity of Aggy for pet notifications. (#1058)
 - Bugfix: Evaluate new text tags in game messages. (#1056)
 

@@ -1,6 +1,7 @@
 package dinkplugin;
 
 import com.google.inject.Provides;
+import dinkplugin.clip.FrameRecorder;
 import dinkplugin.notifiers.ChatNotifier;
 import dinkplugin.notifiers.ClueNotifier;
 import dinkplugin.notifiers.CollectionNotifier;
@@ -86,6 +87,7 @@ public class DinkPlugin extends Plugin {
     public static final String USER_AGENT = RuneLite.USER_AGENT + " (Dink/1.x)";
 
     private @Inject ChatMessageManager chatManager;
+    private @Inject FrameRecorder frameRecorder;
     private @Inject Client client;
 
     private @Inject SettingsManager settingsManager;
@@ -144,11 +146,13 @@ public class DinkPlugin extends Plugin {
         deathNotifier.init();
         chatNotifier.init();
         leaguesNotifier.init();
+        frameRecorder.start();
     }
 
     @Override
     protected void shutDown() {
         log.trace("Shutting down Dink");
+        frameRecorder.stop();
         this.resetNotifiers();
         gameState.lazySet(null);
         accountTracker.clear();

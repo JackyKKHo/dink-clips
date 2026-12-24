@@ -253,7 +253,7 @@ public class DeathNotifier extends BaseNotifier {
             Region.of(client, regionId)
         );
 
-        createMessage(config.deathSendImage(), NotificationBody.builder()
+        createMessage(config.deathSendImage(), config.deathSendClip(), NotificationBody.builder()
             .text(notifyMessage)
             .extra(extra)
             .embeds(keptItemEmbeds)

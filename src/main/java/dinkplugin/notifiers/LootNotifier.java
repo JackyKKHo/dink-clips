@@ -357,7 +357,7 @@ public class LootNotifier extends BaseNotifier {
                 .replacement("%COUNT%", Replacements.ofText(kc != null ? kc.toString() : "unknown"))
                 .replacement("%WORLD%", Replacements.ofText(String.valueOf(client.getWorld())))
                 .build();
-            createMessage(overrideUrl, screenshot,
+            createMessage(overrideUrl, screenshot, config.lootSendClip(),
                 NotificationBody.builder()
                     .text(notifyMessage)
                     .embeds(embeds)
